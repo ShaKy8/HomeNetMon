@@ -257,8 +257,9 @@ class PerformanceMonitor:
                 return
 
             with self.app.app_context():
-                # Get all monitored devices
-                devices = Device.query.filter_by(is_monitored=True).all()
+                # The devices DeviceMonitor pings: monitored, with an address in range
+                from services.device_counts import monitored_devices
+                devices = monitored_devices()
 
                 if not devices:
                     logger.debug("No monitored devices found")
