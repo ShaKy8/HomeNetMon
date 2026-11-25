@@ -323,21 +323,13 @@ class NetworkSecurityScanner:
                 # Check if printer exclusion is enabled (default: true)
                 exclude_printers = Configuration.get_value('exclude_printers_from_security_scan', 'true').lower() == 'true'
 
-                # Build query to exclude printers and other sensitive devices
-                query = Device.query.filter(Device.is_monitored == True)
+                # The devices DeviceMonitor pings (monitored, with an address in range), minus printers
+                from services.device_counts import monitored_devices
+                devices = monitored_devices()
 
                 if exclude_printers:
-                    # Properly exclude all printers - fix the SQL logic
-                    from sqlalchemy import or_, and_, not_
-                    query = query.filter(
-                        or_(
-                            Device.device_type != 'printer',
-                            Device.device_type == None
-                        )
-                    )
+                    devices = [d for d in devices if d.device_type != 'printer']
                     logger.info("Excluding printers from security scan")
-
-                devices = query.all()
                 total_devices = len(devices)
 
                 self._update_scan_progress(total_devices=total_devices)
