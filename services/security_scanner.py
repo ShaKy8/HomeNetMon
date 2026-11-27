@@ -407,7 +407,6 @@ class NetworkSecurityScanner:
 
                 # Store scan results
                 if scan_results or completed_device_ids:
-                    logger.info(f"Storing {len(scan_results)} scan results")
                     self.store_scan_results(scan_results, completed_device_ids)
 
                 # Process security alerts

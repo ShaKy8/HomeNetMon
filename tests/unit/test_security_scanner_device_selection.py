@@ -85,3 +85,12 @@ def test_a_name_starting_with_hp_is_still_a_printer(scanner, db_session):
     assert outcome.get('skipped')
     assert scanner.nm.scan.call_count == 0
     assert Device.query.get(d.id).device_type == 'printer'
+
+
+def test_a_sweep_logs_storing_once(scanner, db_session, caplog):
+    # the sweep and store_scan_results both logged "Storing N scan results", so every sweep showed it twice
+    _device(db_session, '192.168.1.91', '00:11:22:33:44:91', 'nas.lan')
+    with caplog.at_level(logging.INFO, logger='services.security_scanner'), \
+            patch.object(scanner, 'process_security_alerts'):
+        scanner.run_security_scan()
+    assert [r.getMessage() for r in caplog.records].count('Storing 0 scan results') == 1
