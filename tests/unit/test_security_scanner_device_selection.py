@@ -66,3 +66,22 @@ def test_with_the_printer_exclusion_off_an_addressless_row_is_still_left_out(sca
     _run(scanner)
     assert scanner.current_scan['total_devices'] == 1
     assert scanner.nm.scan.call_count == 0
+
+
+def test_hp_in_the_middle_of_a_name_is_not_a_printer(scanner, db_session):
+    # "Laun-ch-p-ad" contains "hp": production auto-classified LaunchPad.local as a printer and never scanned it
+    d = _device(db_session, '192.168.1.89', '00:11:22:33:44:89', 'LaunchPad.local')
+    outcome = {}
+    scanner.scan_device_ports(d, outcome)
+    assert not outcome.get('skipped')
+    assert scanner.nm.scan.call_count == 1
+    assert Device.query.get(d.id).device_type == 'computer'
+
+
+def test_a_name_starting_with_hp_is_still_a_printer(scanner, db_session):
+    d = _device(db_session, '192.168.1.90', '00:11:22:33:44:90', 'hpidd3428.lan')
+    outcome = {}
+    scanner.scan_device_ports(d, outcome)
+    assert outcome.get('skipped')
+    assert scanner.nm.scan.call_count == 0
+    assert Device.query.get(d.id).device_type == 'printer'

@@ -475,9 +475,10 @@ class NetworkSecurityScanner:
 
         # Double-check: Skip if hostname suggests it's a printer
         hostname_lower = (device.hostname or '').lower()
-        printer_indicators = ['printer', 'print', 'hp', 'epson', 'canon', 'brother',
+        printer_indicators = ['printer', 'print', 'epson', 'canon', 'brother',
                              'laserjet', 'deskjet', 'officejet', 'pixma']
-        if any(indicator in hostname_lower for indicator in printer_indicators):
+        # 'hp' only as a prefix (hpidd3428): inside a word it matched "LaunchPad"
+        if hostname_lower.startswith('hp') or any(indicator in hostname_lower for indicator in printer_indicators):
             logger.info(f"Skipping security scan for likely printer: {device.display_name} ({device.ip_address})")
             # Auto-update device type if not already set
             if device.device_type != 'printer':
