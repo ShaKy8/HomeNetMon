@@ -124,7 +124,7 @@ PY
 ### Test and lint
 
 ```bash
-pytest tests/unit tests/integration -q                 # the CI suite: 915 passed, 0 skipped, about 30 s (2026-11-28)
+pytest tests/unit tests/integration -q                 # the CI suite: 916 passed, 0 skipped, about 30 s (2026-11-28)
 pytest tests/unit tests/integration --cov=. --cov-fail-under=47   # with the coverage floor CI enforces
 pytest tests/unit/test_alerts_api.py -q                # one file
 pytest tests/unit/test_route_inventory.py::test_api_surface_is_exactly_the_allowlist   # one test; or -k <substring>

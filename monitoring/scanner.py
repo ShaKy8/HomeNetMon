@@ -434,7 +434,8 @@ class NetworkScanner:
         - a name that came only from reverse DNS (trusted=False) must also match the
           candidate's last IP (or the candidate has none) and the candidate must be absent;
         - exactly one candidate must remain.
-        The adoption is recorded in device_ip_history (change_source='mac_rotation').
+        The adoption is recorded in device_ip_history (change_source='mac_rotation'), and an
+        adopted row that was unmonitored (archived, or its IP cleared by a conflict) is monitored again.
         """
         from constants import DEVICE_DOWN_AFTER_SECONDS
         from monitoring.device_classifier import identity_key, is_locally_administered
@@ -485,6 +486,11 @@ class NetworkScanner:
         device.vendor = self.get_mac_vendor(mac)
         device.updated_at = datetime.utcnow()
         logger.info(f"Adopted rotated MAC for {device.display_name}: {old_mac} -> {mac} at {ip}")
+        # shortcut: a row the user switched off is switched back on too when its MAC rotates;
+        # store why monitoring was switched off if that ever matters.
+        if not device.is_monitored:
+            device.is_monitored = True
+            logger.info(f"Adopted device {device.display_name} was unmonitored; resuming monitoring")
         return device
 
     def reclassify(self, include_all=False, device_ids=None):

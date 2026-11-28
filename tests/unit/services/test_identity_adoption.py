@@ -107,6 +107,18 @@ class TestAdoption:
             assert got.id == old.id and got.ip_address == '192.168.1.91'
             assert squatter.ip_address is None and squatter.is_monitored is False
 
+    def test_adopting_an_unmonitored_row_resumes_monitoring(self, app, db_session):
+        # a row whose IP a conflict cleared (is_monitored=False) and that a rotated MAC adopts
+        # stayed unmonitored unless it had been unseen for stale_device_days
+        with app.app_context():
+            old = _row('LaunchPad.local', RAND_1, None)
+            old.is_monitored = False
+            db.session.commit()
+            got = _scanner(app)._adopt_rotated_mac('192.168.1.60', RAND_2, 'launchpad.local', trusted=True)
+            db.session.commit()
+            assert got.id == old.id and got.ip_address == '192.168.1.60'
+            assert got.is_monitored is True
+
     def test_process_discovered_device_adopts_instead_of_creating(self, app, db_session):
         with app.app_context():
             old = _row('KSP-Mac.local', RAND_1, '192.168.1.51')
