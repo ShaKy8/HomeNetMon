@@ -35,7 +35,6 @@ class WebSocketThrottle:
             'device_status_update': 5.0,      # Max 1 update per device every 5 seconds (was 2)
             'monitoring_summary': 10.0,       # Max 1 summary every 10 seconds (was 5)
             'chart_data_update': 8.0,         # Max 1 chart update every 8 seconds (was 3)
-            'performance_metrics_update': 15.0, # Max 1 perf update every 15 seconds (was 10)
             'alert_update': 1.0               # Max 1 alert update every 1 second (was 0.5)
         }
 
@@ -44,7 +43,6 @@ class WebSocketThrottle:
             'device_status_update': 30,       # Max 30 device updates per minute (was 60)
             'monitoring_summary': 6,          # Max 6 summaries per minute (was 12)
             'chart_data_update': 10,          # Max 10 chart updates per minute (was 20)
-            'performance_metrics_update': 4,  # Max 4 perf updates per minute (was 6)
             'alert_update': 60               # Max 60 alert updates per minute (was 120)
         }
 
