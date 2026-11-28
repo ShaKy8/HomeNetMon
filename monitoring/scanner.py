@@ -639,6 +639,7 @@ class NetworkScanner:
 
             device = None
             ip_changed = False
+            had_no_ip = False  # the row's address had been cleared, by a conflict with another MAC
             is_new_device = False
 
             # MAC-based device identification (primary method)
@@ -650,6 +651,7 @@ class NetworkScanner:
                     # Device exists - check if IP has changed
                     if device.ip_address != ip:
                         old_ip = device.ip_address
+                        had_no_ip = old_ip is None
                         logger.info(f"Device MAC {mac} IP changed: {old_ip} -> {ip}")
 
                         # Check if another device already has this IP
@@ -800,6 +802,15 @@ class NetworkScanner:
                         logger.info(f"Stale device {device.display_name} ({ip}) is back; resuming monitoring")
                         device.is_monitored = True
                         updated = True
+                # The conflict paths clear a row's IP and monitoring when another MAC takes its
+                # address; resume it when its MAC turns up again, however recently it was seen.
+                # shortcut: a row the user switched off that later lost its address resumes too;
+                # store why monitoring was switched off if that ever matters.
+                if not device.is_monitored and had_no_ip and in_range:
+                    logger.info(f"Device {device.display_name} is back on {ip} after losing its address; "
+                                f"resuming monitoring")
+                    device.is_monitored = True
+                    updated = True
 
                 device.last_seen = datetime.utcnow()
 

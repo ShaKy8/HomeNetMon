@@ -145,3 +145,22 @@ class TestIpConflictResolution:
             newcomer = Device.query.filter_by(mac_address='00:ee:00:00:00:04').one()
             assert newcomer.ip_address == '192.168.1.42' and newcomer.is_monitored is True
             assert stale.ip_address is None and stale.is_monitored is False
+
+    def test_device_that_lost_its_ip_resumes_when_seen_again(self, app, db_session, scanner):
+        # row 205 in production: a new MAC took its address, it came back on another one two days later
+        # and stayed unmonitored, because only devices unseen for stale_device_days were resumed
+        dev_id = _device(db_session, '192.168.1.43', '00:ee:00:00:00:05', datetime.utcnow() - timedelta(days=2))
+        with app.app_context():
+            self._seen(scanner, '192.168.1.43', '00:ee:00:00:00:06')   # new MAC clears its IP and monitoring
+            assert Device.query.get(dev_id).is_monitored is False
+            self._seen(scanner, '192.168.1.44', '00:ee:00:00:00:05')   # it is back, on another address
+            d = Device.query.get(dev_id)
+            assert d.ip_address == '192.168.1.44' and d.is_monitored is True
+
+    def test_disabled_device_that_moves_address_stays_disabled(self, app, db_session, scanner):
+        dev_id = _device(db_session, '192.168.1.45', '00:ee:00:00:00:07', datetime.utcnow() - timedelta(hours=1),
+                         is_monitored=False)
+        with app.app_context():
+            self._seen(scanner, '192.168.1.46', '00:ee:00:00:00:07')   # DHCP move, no conflict
+            d = Device.query.get(dev_id)
+            assert d.ip_address == '192.168.1.46' and d.is_monitored is False

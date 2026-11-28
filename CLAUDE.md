@@ -124,7 +124,7 @@ PY
 ### Test and lint
 
 ```bash
-pytest tests/unit tests/integration -q                 # the CI suite: 913 passed, 0 skipped, about 30 s (2026-11-27)
+pytest tests/unit tests/integration -q                 # the CI suite: 915 passed, 0 skipped, about 30 s (2026-11-28)
 pytest tests/unit tests/integration --cov=. --cov-fail-under=47   # with the coverage floor CI enforces
 pytest tests/unit/test_alerts_api.py -q                # one file
 pytest tests/unit/test_route_inventory.py::test_api_surface_is_exactly_the_allowlist   # one test; or -k <substring>
@@ -222,7 +222,7 @@ Models, all in `models.py`: `Device`, `DeviceIpHistory`, `MonitoringData`, `Aler
 
 ### Device identity
 
-- A different MAC on a known IP is a new device; the old row loses its IP and its monitoring.
+- A different MAC on a known IP is a new device; the old row loses its IP and its monitoring until its MAC is seen again.
 - An archived device is re-enabled when its MAC reappears inside the network range.
 - Phones rotate their MAC. Before creating a row for an unknown MAC, `NetworkScanner._adopt_rotated_mac()` looks for the row with the same `identity_key(hostname)` and adopts it only under strict rules: never when two rows already have real MACs, a real MAC takes over only MAC-less or randomized rows, a randomized MAC takes a real-MAC row only while that row is absent, and a reverse-DNS name must also match the last IP. Do not loosen these: a wrong merge cannot be undone.
 - `DeviceMonitor.ping_device()` returns `SKIPPED`, not `None`, when the IoT optimizer defers a device. `None` records a failed ping; `SKIPPED` must record nothing.
