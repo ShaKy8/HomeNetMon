@@ -130,9 +130,6 @@ class PerformanceMonitor:
                 logger.debug(f"Collected performance metrics for {device.display_name}: "
                            f"Health={health_scores.get('overall_health', 0):.1f}")
 
-                # Emit real-time performance update via WebSocket
-                self._emit_device_performance_update(device, performance_record)
-
                 # Check for performance alerts
                 self._check_performance_alerts(device, performance_record)
 
@@ -285,10 +282,6 @@ class PerformanceMonitor:
                 logger.info(f"Successfully collected performance metrics for "
                           f"{successful_collections}/{len(devices)} devices")
 
-                # Emit network performance summary update
-                if successful_collections > 0:
-                    self._emit_network_performance_summary()
-
         except Exception as e:
             logger.error(f"Error during performance collection cycle: {e}")
 
@@ -316,101 +309,6 @@ class PerformanceMonitor:
             if self.app:
                 with self.app.app_context():
                     db.session.rollback()
-
-    def get_network_performance_summary(self, hours=24):
-        """Get network-wide performance summary"""
-        try:
-            if not self.app:
-                return None
-
-            with self.app.app_context():
-                cutoff = datetime.utcnow() - timedelta(hours=hours)
-
-                # Get latest performance metrics for each device
-                device_performances = db.session.execute(
-                    db.text("""
-                        SELECT
-                            d.id,
-                            COALESCE(d.custom_name, d.hostname, d.ip_address) as display_name,
-                            d.ip_address,
-                            d.device_type,
-                            pm.health_score,
-                            pm.responsiveness_score,
-                            pm.reliability_score,
-                            pm.efficiency_score,
-                            pm.uptime_percentage
-                        FROM devices d
-                        LEFT JOIN (
-                            SELECT DISTINCT
-                                device_id,
-                                health_score,
-                                responsiveness_score,
-                                reliability_score,
-                                efficiency_score,
-                                uptime_percentage,
-                                ROW_NUMBER() OVER (PARTITION BY device_id ORDER BY timestamp DESC) as rn
-                            FROM performance_metrics
-                            WHERE timestamp >= :cutoff
-                        ) pm ON d.id = pm.device_id AND pm.rn = 1
-                        WHERE d.is_monitored = 1
-                        ORDER BY pm.health_score DESC NULLS LAST
-                    """),
-                    {'cutoff': cutoff}
-                ).fetchall()
-
-                # Calculate network-wide statistics
-                health_scores = [row[4] for row in device_performances if row[4] is not None]
-                uptime_percentages = [row[8] for row in device_performances if row[8] is not None]
-
-                device_count_by_status = defaultdict(int)
-                device_count_by_type = defaultdict(int)
-
-                for row in device_performances:
-                    device_type = row[3] or 'unknown'
-                    health_score = row[4]
-
-                    device_count_by_type[device_type] += 1
-
-                    if health_score is None:
-                        device_count_by_status['unknown'] += 1
-                    elif health_score >= 90:
-                        device_count_by_status['excellent'] += 1
-                    elif health_score >= 80:
-                        device_count_by_status['good'] += 1
-                    elif health_score >= 70:
-                        device_count_by_status['fair'] += 1
-                    elif health_score >= 60:
-                        device_count_by_status['poor'] += 1
-                    else:
-                        device_count_by_status['critical'] += 1
-
-                return {
-                    'timestamp': datetime.utcnow().isoformat() + 'Z',
-                    'period_hours': hours,
-                    'network_health': {
-                        'avg_health_score': round(statistics.mean(health_scores), 2) if health_scores else 0,
-                        'avg_uptime_percentage': round(statistics.mean(uptime_percentages), 2) if uptime_percentages else 0,
-                        'total_devices': len(device_performances),
-                        'devices_with_data': len(health_scores)
-                    },
-                    'device_status_breakdown': dict(device_count_by_status),
-                    'device_type_breakdown': dict(device_count_by_type),
-                    'top_performers': [
-                        {
-                            'device_id': row[0],
-                            'device_name': row[1],
-                            'device_ip': row[2],
-                            'device_type': row[3],
-                            'health_score': row[4],
-                            'uptime_percentage': row[8]
-                        }
-                        for row in device_performances[:10] if row[4] is not None
-                    ]
-                }
-
-        except Exception as e:
-            logger.error(f"Error getting network performance summary: {e}")
-            return None
 
     def start_monitoring(self):
         """Start the continuous performance monitoring process"""
@@ -470,99 +368,6 @@ class PerformanceMonitor:
                               f"retention: {retention_days} days")
         except Exception as e:
             logger.error(f"Error reloading PerformanceMonitor configuration: {e}")
-
-    def _emit_device_performance_update(self, device, performance_record):
-        """Emit device performance update via WebSocket"""
-        try:
-            if not self.socketio:
-                return
-
-            performance_data = {
-                'device_id': device.id,
-                'device_name': device.display_name,
-                'device_ip': device.ip_address,
-                'device_type': device.device_type,
-                'performance_metrics': performance_record.to_dict(),
-                'timestamp': datetime.utcnow().isoformat()
-            }
-
-            self.socketio.emit('performance_metrics_update', {
-                'type': 'device_performance',
-                'data': performance_data
-            })
-
-            logger.debug(f"Emitted performance update for {device.display_name}")
-
-        except Exception as e:
-            logger.error(f"Error emitting device performance update: {e}")
-
-    def _emit_network_performance_summary(self):
-        """Emit network-wide performance summary via WebSocket"""
-        try:
-            if not self.socketio:
-                return
-
-            # Get current network summary
-            summary = self.get_network_performance_summary(1)  # Last hour
-
-            if summary:
-                self.socketio.emit('performance_metrics_update', {
-                    'type': 'network_summary',
-                    'data': summary
-                })
-
-                # Also emit specific chart updates
-                self._emit_performance_chart_updates(summary)
-
-                logger.debug("Emitted network performance summary update")
-
-        except Exception as e:
-            logger.error(f"Error emitting network performance summary: {e}")
-
-    def _emit_performance_chart_updates(self, summary):
-        """Emit specific chart data updates for real-time charts"""
-        try:
-            if not self.socketio or not summary:
-                return
-
-            # Health score distribution update
-            device_status_breakdown = summary.get('device_status_breakdown', {})
-            self.socketio.emit('chart_data_update', {
-                'type': 'health_distribution',
-                'data': {
-                    'excellent': device_status_breakdown.get('excellent', 0),
-                    'good': device_status_breakdown.get('good', 0),
-                    'fair': device_status_breakdown.get('fair', 0),
-                    'poor': device_status_breakdown.get('poor', 0),
-                    'critical': device_status_breakdown.get('critical', 0)
-                },
-                'timestamp': datetime.utcnow().isoformat()
-            })
-
-            # Network health trend update
-            network_health = summary.get('network_health', {})
-            self.socketio.emit('chart_data_update', {
-                'type': 'health_trend',
-                'data': {
-                    'timestamp': datetime.utcnow().isoformat(),
-                    'health_score': network_health.get('avg_health_score', 0),
-                    'uptime_percentage': network_health.get('avg_uptime_percentage', 0)
-                },
-                'timestamp': datetime.utcnow().isoformat()
-            })
-
-            # Top performers update
-            top_performers = summary.get('top_performers', [])
-            self.socketio.emit('chart_data_update', {
-                'type': 'top_performers',
-                'data': top_performers[:10],  # Top 10 performers
-                'timestamp': datetime.utcnow().isoformat()
-            })
-
-            logger.debug("Emitted performance chart updates")
-
-        except Exception as e:
-            logger.error(f"Error emitting performance chart updates: {e}")
 
     def set_socketio(self, socketio):
         """Set the SocketIO instance for real-time updates"""

@@ -19,8 +19,7 @@ def measured(app):
     def collect(device_id, collection_period):
         ids.append(device_id)
         return True
-    with patch.object(monitor, 'collect_device_performance_metrics', side_effect=collect), \
-            patch.object(monitor, '_emit_network_performance_summary'):
+    with patch.object(monitor, 'collect_device_performance_metrics', side_effect=collect):
         def run():
             monitor.collect_all_devices_performance()
             return ids
