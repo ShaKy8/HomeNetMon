@@ -386,29 +386,6 @@ def mock_socketio():
         yield mock_instance
 
 
-@pytest.fixture
-def mock_performance_monitor():
-    """Mock the performance monitor service."""
-    with patch('services.performance_monitor.performance_monitor') as mock_monitor:
-        mock_monitor.collect_device_performance_metrics.return_value = True
-        mock_monitor.get_network_performance_summary.return_value = {
-            'network_health': {
-                'avg_health_score': 85.0,
-                'avg_uptime_percentage': 95.0,
-                'total_devices': 3,
-                'devices_with_data': 3
-            },
-            'device_status_breakdown': {
-                'excellent': 1,
-                'good': 1,
-                'fair': 1,
-                'poor': 0,
-                'critical': 0
-            }
-        }
-        yield mock_monitor
-
-
 # Test utilities
 
 def create_test_device(db_session, **kwargs):
