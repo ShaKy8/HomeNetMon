@@ -2,6 +2,20 @@
 
 All notable changes to HomeNetMon will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- Manual discovery starts from the dashboard, shares one scan lock with scheduled discovery, and
+  reports device-write failures instead of showing a successful scan.
+- Backups requested with encryption fail before creating a snapshot if the GPG recipient is missing.
+- The outside watchdog reports unhealthy HTTP responses from the LAN health endpoint.
+- History retention uses portable SQL so expired rows can be deleted on PostgreSQL.
+
+### Changed
+- Backup schedules now name the full snapshots they create. Existing `--type incremental` jobs
+  still run on their original schedule and now use the full backup path on both databases.
+- Monitoring batches skip old status lookups that were unused by the dashboard updates.
+
 ## [2.10.1] - 2026-10-03
 
 Security audit fixes.

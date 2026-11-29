@@ -774,14 +774,12 @@ class DeviceMonitor:
         This dramatically reduces database overhead by:
         - Using a single transaction for all monitoring data inserts
         - Batch updating device last_seen timestamps
-        - Collecting status changes for bulk rule engine processing
         """
         if not self.app or not ping_results:
             return
 
         try:
             with self.app.app_context():
-                status_changes = []
                 monitoring_records = []
                 device_updates = []
                 socketio_events = []
@@ -820,27 +818,13 @@ class DeviceMonitor:
                             'last_seen': timestamp
                         })
 
-                    # Calculate status for change detection and WebSocket events
-                    # Device is now properly bound to current session
-                    previous_status = device.status
-                    current_status = self._status_for(present, response_time)
-
-                    # Track status changes for rule engine
-                    if previous_status != current_status:
-                        status_changes.append({
-                            'device': device,
-                            'previous_status': previous_status,
-                            'current_status': current_status,
-                            'response_time': response_time
-                        })
-
                     # Prepare WebSocket events with throttling
                     event_data = {
                         'device_id': device.id,
                         'ip_address': device.ip_address,
                         'display_name': device.custom_name or device.hostname or device.ip_address,
                         'response_time': response_time,
-                        'status': current_status,
+                        'status': self._status_for(present, response_time),
                         'timestamp': timestamp.isoformat()
                     }
                     socketio_events.append(event_data)

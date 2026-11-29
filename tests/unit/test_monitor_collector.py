@@ -9,7 +9,7 @@ row. It also treated an IoT "skip this cycle" (None) as a failed ping.
 
 import time
 from datetime import datetime, timedelta
-from unittest.mock import patch, Mock
+from unittest.mock import patch, Mock, PropertyMock
 
 import pytest
 
@@ -206,9 +206,14 @@ class TestBatchProcessing:
         monitor = DeviceMonitor(app=app, socketio=Mock())
         with caplog.at_level(logging.ERROR), \
              patch.object(monitor, 'get_config_value', side_effect=_config({'max_workers': 2, 'ping_timeout': 0.05})), \
-             patch.object(monitor, '_ping_device_for_batch', side_effect=ping):
+             patch.object(monitor, '_ping_device_for_batch', side_effect=ping), \
+             patch.object(Device, 'status', new_callable=PropertyMock) as previous_status, \
+             patch('services.websocket_throttle.websocket_throttle.should_emit_device_update', return_value=True):
             monitor.monitor_all_devices()
 
+        previous_status.assert_not_called()
+        updates = [call.args[1] for call in monitor.socketio.emit.call_args_list if call.args[0] == 'device_status_update']
+        assert {update['device_id']: update['status'] for update in updates} == {d.id: 'up' for d in devices}
         with app.app_context():
             assert MonitoringData.query.filter(MonitoringData.device_id.in_([d.id for d in devices])).count() == 3
             assert all(db.session.get(Device, d.id).last_seen is not None for d in devices)
