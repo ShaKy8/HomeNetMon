@@ -15,7 +15,13 @@ async function firstDeviceId(request) {
 function collectPageErrors(page) {
   const errors = [];
   page.on('pageerror', (err) => errors.push(err.message));
-  page.on('console', (msg) => { if (msg.type() === 'error') errors.push(msg.text()); });
+  page.on('console', (msg) => {
+    if (msg.type() !== 'error') return;
+    // Health intentionally responds with 503 when a service is degraded or disabled in a preview.
+    const degraded = msg.location().url.endsWith('/api/system/health') &&
+      msg.text().startsWith('Failed to load resource: the server responded with a status of 503');
+    if (!degraded) errors.push(msg.text());
+  });
   return errors;
 }
 
