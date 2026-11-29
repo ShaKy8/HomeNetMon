@@ -745,6 +745,8 @@ class Alert(db.Model):
         'wan_down': 'Internet down',
         'wan_recovery': 'Internet restored',
         'gateway_down': 'Gateway unreachable',
+        'service_check_down': 'Service check failed',
+        'service_check_recovery': 'Service check recovered',
         'performance': 'Performance degraded',
     }
     PERFORMANCE_TITLES = {
@@ -1370,6 +1372,40 @@ class DiscoveryRun(db.Model):
     snapshot = db.Column(db.JSON, nullable=False)
 
 
+class ServiceCheckTarget(db.Model):
+    """The exact label and target in effect when service samples were taken."""
+    __tablename__ = 'service_check_targets'
+
+    id = db.Column(db.Integer, primary_key=True)
+    monitor_id = db.Column(db.String(40), nullable=False, index=True)
+    revision = db.Column(db.String(100), nullable=False)
+    kind = db.Column(db.String(4), nullable=False)
+    name = db.Column(db.String(80), nullable=False)
+    target = db.Column(db.String(2048), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False, index=True)
+    active = db.Column(db.Boolean, default=True, nullable=False)
+
+
+class ServiceCheckSample(db.Model):
+    """One probe result and the incident state as of that probe."""
+    __tablename__ = 'service_check_samples'
+
+    id = db.Column(db.Integer, primary_key=True)
+    target_id = db.Column(db.Integer, db.ForeignKey('service_check_targets.id'), nullable=False)
+    timestamp = db.Column(db.DateTime, nullable=False, index=True)
+    up = db.Column(db.Boolean, nullable=False)
+    detail = db.Column(db.String(120), nullable=False)
+    response_ms = db.Column(db.Float, nullable=False)
+    consecutive_failures = db.Column(db.Integer, nullable=False)
+    last_outage_at = db.Column(db.DateTime)
+    last_recovery_at = db.Column(db.DateTime)
+    transition = db.Column(db.String(8))
+    alert_pending = db.Column(db.Boolean, nullable=False, default=False, index=True)
+
+    target = db.relationship('ServiceCheckTarget')
+    __table_args__ = (db.Index('idx_service_check_target_time', 'target_id', 'timestamp'),)
+
+
 # Retention (deleting old rows from the time-series tables) is handled by
 # services/retention.py on a schedule -- never from insert hooks.
 
@@ -1443,7 +1479,7 @@ def seed_default_configuration():
     rows that differ from the environment are reported, not overwritten.
     """
     from config import Config
-    from monitoring.service_checks import DEFAULT_DNS_NAME, DNS_KEY, HTTP_KEY
+    from monitoring.service_checks import DEFAULT_DNS_NAME, DNS_KEY, HTTP_KEY, MONITORS_KEY
     default_configs = [
         ('network_range', Config.NETWORK_RANGE, 'Network range to monitor'),
         ('ping_interval', str(Config.PING_INTERVAL), 'Ping interval in seconds'),
@@ -1455,6 +1491,7 @@ def seed_default_configuration():
         ('wan_down_after_checks', '3', 'Consecutive failed checks before an internet-down alert'),
         (DNS_KEY, DEFAULT_DNS_NAME, 'DNS check hostname'),
         (HTTP_KEY, '', 'Optional LAN HTTP check URL'),
+        (MONITORS_KEY, '[]', 'Named service monitors'),
         ('alert_webhook_enabled', 'false', 'Enable webhook alerts'),
     ]
 

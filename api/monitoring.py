@@ -6,8 +6,9 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
+from uuid import uuid4
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, Response, current_app, jsonify, request
 from sqlalchemy import func, or_
 from sqlalchemy.orm import joinedload
 
@@ -15,9 +16,11 @@ from api.config import _set
 from api.rate_limited_endpoints import create_endpoint_limiter
 from core.error_handler import DatabaseError, ValidationError, handle_errors
 from core.host_policy import lan_service_url_problem
-from models import Alert, Device, InterfaceBandwidth, MonitoringData, db
+from models import Alert, Configuration, Device, InterfaceBandwidth, MonitoringData, db
 from monitoring.monitor import DeviceMonitor
-from monitoring.service_checks import DNS_KEY, DNS_NAME_ERROR, HTTP_KEY, valid_dns_name
+from monitoring.service_checks import (DNS_KEY, DNS_NAME_ERROR, HTTP_KEY, MAX_NAMED_MONITORS, MONITORS_KEY,
+                                       MONITOR_NAME_LIMIT, stored_monitors, valid_dns_name)
+from services.connection_history import connection_history, connection_history_csv
 from services.device_counts import current_network_range
 from services.overview_changes import recent_overview_changes
 from services.overview_issues import active_overview
@@ -1022,14 +1025,63 @@ def get_service_checks():
     return jsonify(current_app.wan_monitor.service_checks.snapshot())
 
 
+def _named_service_settings(data):
+    if not isinstance(data, list) or len(data) > MAX_NAMED_MONITORS:
+        raise ValidationError(f'Provide at most {MAX_NAMED_MONITORS} named monitors.', field='monitors')
+
+    existing = {row['id']: row for row in stored_monitors(Configuration.get_value(MONITORS_KEY, '[]')) or []}
+    network_range = current_network_range()
+    rows, ids, names = [], set(), set()
+    for index, monitor in enumerate(data):
+        field = f'monitors.{index}'
+        if not isinstance(monitor, dict):
+            raise ValidationError('Provide the monitor as an object.', field=field)
+        monitor_id = monitor.get('id')
+        if monitor_id is not None and (not isinstance(monitor_id, str) or monitor_id not in existing or monitor_id in ids):
+            raise ValidationError('Monitor ID is unknown or appears more than once.', field=field + '.id')
+        previous = existing.get(monitor_id)
+        kind = monitor.get('kind')
+        name = monitor.get('name')
+        target = monitor.get('target')
+        enabled = monitor.get('enabled', True)
+        if kind not in ('dns', 'http'):
+            raise ValidationError('Choose DNS or HTTP.', field=field + '.kind')
+        if not isinstance(name, str) or not 0 < len(name.strip()) <= MONITOR_NAME_LIMIT or not name.strip().isprintable():
+            raise ValidationError(f'Enter a name up to {MONITOR_NAME_LIMIT} characters.', field=field + '.name')
+        name = name.strip()
+        if name.casefold() in names:
+            raise ValidationError('Use a distinct name for each monitor.', field=field + '.name')
+        if not isinstance(enabled, bool):
+            raise ValidationError('Choose whether the monitor is enabled.', field=field + '.enabled')
+        if not isinstance(target, str) or not target.strip():
+            raise ValidationError('Enter a service target.', field=field + '.target')
+        target = target.strip()
+        if kind == 'dns':
+            if not valid_dns_name(target):
+                raise ValidationError(DNS_NAME_ERROR, field=field + '.target')
+            target = target.removesuffix('.').lower()
+        unchanged = previous and previous['kind'] == kind and previous['target'] == target
+        if kind == 'http' and (not unchanged or (enabled and not previous['enabled'])):
+            problem = lan_service_url_problem(target, network_range)
+            if problem:
+                raise ValidationError(problem, field=field + '.target')
+
+        monitor_id = monitor_id or uuid4().hex
+        rows.append({'id': monitor_id, 'name': name, 'kind': kind, 'target': target, 'enabled': enabled,
+                     'revision': previous['revision'] if unchanged else uuid4().hex})
+        ids.add(monitor_id)
+        names.add(name.casefold())
+    return json.dumps(rows, ensure_ascii=False, separators=(',', ':'))
+
+
 @monitoring_bp.route('/service-checks', methods=['PUT'])
 @create_endpoint_limiter('strict')
 @handle_errors()
 def update_service_checks():
-    """Save an updated resolver hostname or the optional LAN HTTP URL."""
+    """Save legacy settings or replace the named monitor list."""
     data = request.get_json(silent=True)
-    if not isinstance(data, dict) or not ({'dns_name', 'http_url'} & data.keys()):
-        raise ValidationError('Provide dns_name or http_url.')
+    if not isinstance(data, dict) or not ({'dns_name', 'http_url', 'monitors'} & data.keys()):
+        raise ValidationError('Provide dns_name, http_url or monitors.')
 
     changes = []
     if 'dns_name' in data:
@@ -1045,6 +1097,8 @@ def update_service_checks():
         if problem:
             raise ValidationError(problem, field='http_url')
         changes.append(('http_url', HTTP_KEY, url, 'Optional LAN HTTP check URL'))
+    if 'monitors' in data:
+        changes.append(('monitors', MONITORS_KEY, _named_service_settings(data['monitors']), 'Named service monitors'))
 
     updated_fields = []
     for field, key, value, description in changes:
@@ -1054,6 +1108,46 @@ def update_service_checks():
                                 details={'field': field, 'updated_fields': updated_fields})
         updated_fields.append(field)
     return jsonify(current_app.wan_monitor.service_checks.snapshot())
+
+
+def _incident_window():
+    hours = max(1, min(request.args.get('hours', default=24, type=int) or 24, 720))
+    now = datetime.now(timezone.utc)
+    raw = request.args.get('through')
+    through = now
+    if raw is not None:
+        try:
+            if len(raw) > 64:
+                raise ValueError
+            through = datetime.fromisoformat(raw)
+            if through.tzinfo is None or not (now - timedelta(days=30) <= through <= now):
+                raise ValueError
+            through = through.astimezone(timezone.utc)
+        except (ValueError, OverflowError):
+            raise ValidationError('through must be a timestamp with a timezone in the past 30 days.',
+                                  field='through') from None
+    through = through.replace(tzinfo=None)
+    return through - timedelta(hours=hours), through
+
+
+@monitoring_bp.route('/incidents', methods=['GET'])
+@create_endpoint_limiter('relaxed')
+@handle_errors()
+def get_connection_incidents():
+    """Summarize recorded gateway, external, DNS and HTTP failures over up to 30 days."""
+    return jsonify(connection_history(*_incident_window()))
+
+
+@monitoring_bp.route('/incidents.csv', methods=['GET'])
+@create_endpoint_limiter('strict')
+@handle_errors()
+def export_connection_evidence():
+    """Download individual probe samples with UTC times and without service URLs."""
+    since, through = _incident_window()
+    return Response(connection_history_csv(since, through), mimetype='text/csv', headers={
+        'Content-Disposition': f'attachment; filename="homenetmon-connection-{through.date()}.csv"',
+        'Cache-Control': 'no-store',
+    })
 
 
 @monitoring_bp.route('/overview', methods=['GET'])

@@ -6,6 +6,8 @@ write paths with CSRF, validation, and the rate-limit tiers. This suite is a CI
 gate; the previous api/integration suites targeted routes that never existed.
 """
 
+import csv
+import io
 from datetime import datetime, timedelta, timezone
 from threading import Event, current_thread
 from types import SimpleNamespace
@@ -271,11 +273,15 @@ class TestMonitoring:
         monkeypatch.setattr(service_checks, 'check_http', unexpected_probe)
         path = '/api/monitoring/service-checks'
         initial = client.get(path).get_json()
-        assert initial == {
+        legacy = {
             'dns_name': 'example.com', 'http_url': '', 'http_problem': None,
             'checks': {'dns': None, 'http': None}, 'check_interval': 120,
         }
-        assert client.get('/api/monitoring/wan').get_json()['service_checks'] == initial
+        assert {key: initial[key] for key in legacy} == legacy
+        assert [row['id'] for row in initial['monitors']] == ['legacy-dns', 'legacy-http']
+        wan = client.get('/api/monitoring/wan').get_json()['service_checks']
+        assert {key: wan[key] for key in legacy} == legacy
+        assert [row['status'] for row in wan['monitors']] == ['pending', 'disabled']
         assert client.put(path, json={'dns_name': 'new.example.com'}).status_code == 403
 
         headers = _hdr(client)
@@ -289,7 +295,9 @@ class TestMonitoring:
         r = client.put(path, json=settings, headers=headers)
         assert r.status_code == 200, r.get_json()
         saved = r.get_json()
-        assert saved == {**initial, 'dns_name': 'new.example.com', 'http_url': settings['http_url']}
+        assert {key: saved[key] for key in legacy} == {
+            **legacy, 'dns_name': 'new.example.com', 'http_url': settings['http_url'],
+        }
         assert client.get(path).get_json() == saved
         for key, expected in ((service_checks.DNS_KEY, 'new.example.com'), (service_checks.HTTP_KEY, settings['http_url'])):
             history = client.get('/api/config-management/history', query_string={'key': key}).get_json()['history']
@@ -298,6 +306,103 @@ class TestMonitoring:
         r = client.put('/api/config/service_check_http_url', json={'value': 'http://8.8.8.8/'}, headers=headers)
         assert r.status_code == 400
         assert client.put(path, json={'http_url': ''}, headers=headers).get_json()['http_url'] == ''
+
+    def test_named_service_settings_validate_and_keep_stable_ids(self, client, db_session):
+        path = '/api/monitoring/service-checks'
+        headers = _hdr(client)
+        dns = {'name': 'Printer resolver', 'kind': 'dns', 'target': 'Printer.Example.com.', 'enabled': True}
+        http = {'name': 'Media health', 'kind': 'http', 'target': 'http://192.168.1.5/health', 'enabled': False}
+
+        def save(rows):
+            return client.put(path, json={'monitors': rows}, headers=headers, environ_base={'REMOTE_ADDR': '192.168.1.51'})
+
+        assert save([dns] * 7).get_json()['details']['field'] == 'monitors'
+        unsafe = save([dns, {**http, 'target': 'http://8.8.8.8/'}])
+        assert unsafe.status_code == 400 and unsafe.get_json()['details']['field'] == 'monitors.1.target'
+        assert save([{**dns, 'id': 'legacy-dns'}]).get_json()['details']['field'] == 'monitors.0.id'
+        assert len(client.get(path).get_json()['monitors']) == 2
+        response = save([dns, http])
+        assert response.status_code == 200, response.get_json()
+        monitors = response.get_json()['monitors'][2:]
+        assert monitors[0]['target'] == 'printer.example.com'
+        assert [row['status'] for row in monitors] == ['pending', 'disabled']
+        assert monitors[0]['history']['availability_pct'] is None
+
+        selected = save([{**dns, 'name': 'Office resolver', 'id': monitors[0]['id']}]).get_json()['monitors']
+        assert len(selected) == 3
+        assert selected[2]['id'] == monitors[0]['id'] and selected[2]['name'] == 'Office resolver'
+        assert len(save([]).get_json()['monitors']) == 2
+
+
+class TestConnectionEvidence:
+    def test_timeline_and_csv_share_sample_evidence(self, client, db_session):
+        from models import ServiceCheckSample, ServiceCheckTarget, WanCheck
+
+        now = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
+
+        def at(minutes_ago):
+            return now - timedelta(minutes=minutes_ago)
+
+        db_session.add_all([
+            WanCheck(timestamp=at(15), gateway_ip='192.168.1.1', gateway_up=True, gateway_rtt_ms=1,
+                     target='1.1.1.1', internet_up=False),
+            WanCheck(timestamp=at(14), gateway_ip='192.168.1.1', gateway_up=True, gateway_rtt_ms=2,
+                     target='1.1.1.1', internet_up=False),
+            WanCheck(timestamp=at(13), gateway_ip='192.168.1.1', gateway_up=True, gateway_rtt_ms=3,
+                     target='1.1.1.1', internet_up=True, target_rtt_ms=19),
+            WanCheck(timestamp=at(9), target='1.1.1.1', internet_up=False),
+            WanCheck(timestamp=at(3), gateway_ip='192.168.1.1', gateway_up=False,
+                     target='1.1.1.1', internet_up=True, target_rtt_ms=22),
+        ])
+        resolver = ServiceCheckTarget(monitor_id='dns', revision='1', kind='dns', name='Resolver', target='example.com')
+        web = ServiceCheckTarget(monitor_id='http', revision='1', kind='http', name='=Archive',
+                                 target='http://192.168.1.2/path?private-token=1', active=False)
+        db_session.add_all([resolver, web])
+        db_session.flush()
+        for target, minutes, up, failures, transition in [
+            (resolver, 16, False, 1, None), (resolver, 14, False, 2, 'outage'),
+            (resolver, 12, True, 0, 'recovery'), (web, 5, True, 0, None),
+        ]:
+            db_session.add(ServiceCheckSample(target_id=target.id, timestamp=at(minutes), up=up,
+                                              detail='mocked', response_ms=25, consecutive_failures=failures,
+                                              transition=transition))
+        db_session.commit()
+
+        query = {'hours': 1, 'through': now.isoformat() + 'Z'}
+        response = client.get('/api/monitoring/incidents', query_string=query)
+        assert response.status_code == 200
+        report = response.get_json()
+        assert report['incident_count'] == 4
+        assert report['probes']['external'] == {
+            'samples': 5, 'misses': 3, 'loss_pct': 60, 'avg_response_ms': 20.5, 'peak_response_ms': 22,
+        }
+        assert report['probes']['gateway']['samples'] == 4
+        later, first = [row for row in report['incidents'] if row['kind'] == 'external']
+        assert first == {
+            'kind': 'external', 'name': '1.1.1.1', 'first': at(15).isoformat() + 'Z', 'last': at(14).isoformat() + 'Z',
+            'next_reply': at(13).isoformat() + 'Z', 'misses': 2, 'companion_checks': 2, 'companion_replies': 2,
+            'confirmed': False,
+        }
+        assert later['companion_checks'] == 0 and later['next_reply'] is None
+        dns, = [row for row in report['incidents'] if row['kind'] == 'dns']
+        assert dns['confirmed'] and dns['next_reply'] == at(12).isoformat() + 'Z'
+
+        download = client.get('/api/monitoring/incidents.csv', query_string=query)
+        assert download.status_code == 200 and download.mimetype == 'text/csv'
+        assert download.headers['Content-Disposition'].startswith('attachment;')
+        content = download.get_data(as_text=True)
+        samples = list(csv.DictReader(io.StringIO(content)))
+        assert len(samples) == sum(value['samples'] for value in report['probes'].values())
+        assert [row['timestamp_utc'] for row in samples] == sorted(row['timestamp_utc'] for row in samples)
+        assert {row['service_transition'] for row in samples if row['probe'] == 'dns'} == {'', 'outage', 'recovery'}
+        assert "'=Archive" in content and 'private-token' not in content
+
+    def test_absent_history_and_invalid_window(self, client, db_session):
+        path = '/api/monitoring/incidents'
+        empty = client.get(path).get_json()
+        assert empty['incidents'] == []
+        assert empty['probes']['external']['samples'] == 0 and empty['probes']['external']['loss_pct'] is None
+        assert client.get(path, query_string={'through': '2020-01-01T00:00:00'}).status_code == 400
 
 
 class TestConfig:

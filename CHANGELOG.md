@@ -4,6 +4,13 @@ All notable changes to HomeNetMon will be documented in this file.
 
 ## [Unreleased]
 
+## [2.15.0] - 2026-11-29
+
+### Added
+- Named DNS and LAN web checks with saved response times, availability, confirmed outages, and recoveries.
+- Read-only WAN link properties and byte counters from compatible gateways, with recorded gateway reachability in Trends.
+- An incident timeline for gateway, external, and service checks with a UTC sample export for troubleshooting.
+
 ## [2.14.0] - 2026-11-29
 
 ### Added

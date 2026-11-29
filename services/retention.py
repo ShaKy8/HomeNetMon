@@ -61,6 +61,14 @@ RETENTION_TABLES: tuple[RetentionRule, ...] = (
                   label='discovery runs'),
     RetentionRule('wan_checks', 'timestamp', 'wan_retention_days', Config.DATA_RETENTION_DAYS,
                   follows_global=True, label='WAN checks'),
+    RetentionRule('service_check_samples', 'timestamp', 'service_check_retention_days', Config.DATA_RETENTION_DAYS,
+                  extra_where=('id NOT IN (SELECT max(s.id) FROM service_check_samples s '
+                               'JOIN service_check_targets t ON s.target_id = t.id '
+                               'WHERE t.active = TRUE GROUP BY s.target_id)'),
+                  follows_global=True, label='service checks'),
+    RetentionRule('service_check_targets', 'created_at', 'service_check_retention_days', Config.DATA_RETENTION_DAYS,
+                  extra_where='active = FALSE AND id NOT IN (SELECT target_id FROM service_check_samples)',
+                  follows_global=True, label='historical service targets'),
     RetentionRule('alerts', 'resolved_at', 'resolved_alert_retention_days', 30,
                   extra_where='resolved = TRUE', label='resolved alerts'),
 )

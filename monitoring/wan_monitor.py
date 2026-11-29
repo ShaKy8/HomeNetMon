@@ -187,7 +187,7 @@ class WanMonitor:
         if socketio is None:
             return
         try:
-            socketio.emit('wan_status', {**self.state, 'service_checks': self.service_checks.snapshot()},
+            socketio.emit('wan_status', {**self.state, 'service_checks': self.service_checks.snapshot(history=False)},
                           room='updates_monitoring_summary')
         except Exception as e:
             logger.debug(f"wan_status emit skipped: {e}")
@@ -216,7 +216,7 @@ class WanMonitor:
             'availability_pct': round(up / total * 100, 1) if total else None,
             'avg_rtt_ms': round(sum(rtts) / len(rtts), 1) if rtts else None,
             'check_interval': self.interval(),
-            'service_checks': self.service_checks.snapshot(),
+            'service_checks': self.service_checks.snapshot(history=False),
             'timeline': timeline,
         }
 
@@ -247,9 +247,11 @@ class WanMonitor:
                 try:
                     with self.app.app_context():
                         settings = read_settings()
-                    self.service_checks.run(settings, self._stop_event)
+                    probes = self.service_checks.run(settings, self._stop_event)
                     with self.app.app_context():
+                        self.service_checks.record(settings, probes)
                         self._push()
+                        self.service_checks.alerts(getattr(self.app, 'alert_manager', None), self._gateway_device)
                 except Exception as e:
                     logger.error(f"Service checks failed: {e}")
                 next_services = time.monotonic() + CHECK_INTERVAL

@@ -28,6 +28,9 @@ A comprehensive, self-hosted network monitoring solution designed for home netwo
 ### 📊 **Real-time Monitoring**
 - Continuous ping monitoring with configurable intervals
 - Internet and gateway reachability check with an outage alert
+- Named DNS and LAN web checks with saved availability, response times and recovery history
+- Gateway link and byte counters from compatible read-only UPnP devices
+- Connection incident timeline with a UTC sample export
 - Response time tracking, availability and p50 / p95 percentiles per device
 - Device availability status (up/down/warning/unknown) from one shared definition
 - Historical data collection with a single retention policy
@@ -41,7 +44,7 @@ A comprehensive, self-hosted network monitoring solution designed for home netwo
 - Mobile-friendly design
 
 ### 🔔 **Alerting System**
-- Alert rules for device down / recovery, high latency, new devices, performance, security findings and internet loss
+- Alert rules for device and service outages and recoveries, high latency, new devices, performance, security findings and internet loss
 - Notification channels: ntfy push, email via SMTP, webhooks, Discord (each with a test button)
 - Outside watchdog: a separate timer pushes through ntfy within minutes when HomeNetMon itself is down or degraded (system Python only, so a broken venv cannot silence it), optional dead-man's-switch heartbeat for a dead machine
 - Notification policy: choose which alert types notify, quiet hours, per-device "alert when down"

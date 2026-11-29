@@ -11,7 +11,7 @@ from models import AVAILABILITY_ALERT_TYPES, Alert
 
 _SEVERITY = {'critical': 5, 'high': 4, 'warning': 3, 'medium': 2, 'low': 1, 'info': 0}
 _SIGNAL = {'gateway_down': 4, 'wan_down': 3, 'device_down': 2, 'high_latency': 1}
-_RECOVERY_TYPES = {'device_recovery', 'wan_recovery'}
+_RECOVERY_TYPES = {'device_recovery', 'wan_recovery', 'service_check_recovery'}
 _CONNECTIVITY_TYPES = {'wan_down', 'gateway_down'}
 _RELATED_WINDOW = timedelta(minutes=15)
 _REPEAT_WINDOW = timedelta(days=7)
@@ -116,6 +116,7 @@ def active_overview(*, as_of: datetime | None = None):
             'device_id': latest.device_id,
             'device_name': latest.device.display_name if latest.device else f'device #{latest.device_id}',
             'alert_type': latest.alert_type,
+            'alert_subtype': latest.alert_subtype,
             'acknowledged': all(alert.acknowledged for alert in group),
         })
     return {

@@ -3,9 +3,8 @@ Host interface throughput sampler.
 
 Reads /proc/net/dev byte and packet counters for every physical network
 interface on the host, differences them per interval, and stores one
-InterfaceBandwidth row per interface per interval. This is the only bandwidth
-measurement HomeNetMon can make honestly from the machine it runs on;
-per-device traffic would need router / SNMP / flow integration.
+InterfaceBandwidth row per interface per interval. An opted-in gateway can also
+report aggregate WAN counters via UPnP IGD on this same sampling loop.
 
 (The previous implementation split the host total across all devices with a
 random factor and stored it as per-device "bandwidth" -- 680 MB of noise.)
@@ -19,6 +18,7 @@ from datetime import datetime
 
 from config import Config
 from models import Configuration, InterfaceBandwidth, db
+from monitoring.gateway_telemetry import GatewayTelemetry
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +35,8 @@ class BandwidthMonitor:
         self.monitor_thread = None
         self._stop_event = threading.Event()
         self.interface_stats = {}   # interface -> last sample dict
+        self.gateway_telemetry = GatewayTelemetry(app.config.get('GATEWAY_UPNP_IGD_IP') if app else '')
+        self.gateway_telemetry_interval = Config.BANDWIDTH_INTERVAL
 
     def get_config_value(self, key, default):
         """Runtime Configuration value (DB) with fallback; must be called inside an app context."""
@@ -178,6 +180,13 @@ class BandwidthMonitor:
                 except Exception as e:
                     logger.error(f"Error in bandwidth monitoring loop: {e}")
                     interval = 60
+            self.gateway_telemetry_interval = max(5, interval)
+            if self.gateway_telemetry.enabled:
+                try:
+                    wan = getattr(self.app, 'wan_monitor', None)
+                    self.gateway_telemetry.poll(wan.state['gateway_ip'] if wan else None, self._stop_event)
+                except Exception:
+                    logger.exception('Error collecting opted-in gateway telemetry')
             self._stop_event.wait(max(5, interval))
         logger.info("Bandwidth monitoring stopped")
 

@@ -52,9 +52,11 @@ DATABASE_URL=sqlite:///:memory: venv/bin/python scripts/generate_api_reference.p
 | `GET` | `/api/monitoring/bandwidth/summary` | Aggregate host throughput over the window, plus per-interface totals. Rate limit tier: relaxed. |
 | `GET` | `/api/monitoring/bandwidth/timeline` | Bucket interface throughput samples into UTC intervals for charts. Rate limit tier: relaxed. |
 | `GET` | `/api/monitoring/data` | Get monitoring data with optional filtering and pagination Rate limit tier: relaxed. |
+| `GET` | `/api/monitoring/incidents` | Summarize recorded gateway, external, DNS and HTTP failures over up to 30 days. Rate limit tier: relaxed. |
+| `GET` | `/api/monitoring/incidents.csv` | Download individual probe samples with UTC times and without service URLs. Rate limit tier: strict. |
 | `GET` | `/api/monitoring/overview` | Return actionable alert groups and changes since an ISO timestamp (default 24 hours, max 30 days). Rate limit tier: relaxed. |
 | `GET` | `/api/monitoring/service-checks` | Current service check configuration and the latest background results. Rate limit tier: relaxed. |
-| `PUT` | `/api/monitoring/service-checks` | Save an updated resolver hostname or the optional LAN HTTP URL. Rate limit tier: strict. |
+| `PUT` | `/api/monitoring/service-checks` | Save legacy settings or replace the named monitor list. Rate limit tier: strict. |
 | `GET` | `/api/monitoring/summary` | Get comprehensive monitoring summary for high-level dashboard Rate limit tier: relaxed. |
 | `GET` | `/api/monitoring/wan` | Internet / gateway reachability: current state plus availability over ?hours= (24). Rate limit tier: relaxed. |
 
@@ -82,6 +84,7 @@ DATABASE_URL=sqlite:///:memory: venv/bin/python scripts/generate_api_reference.p
 | Method | Path | What it does |
 |---|---|---|
 | `GET` | `/api/analytics/device-insights` | Get insights about device patterns and behavior Rate limit tier: relaxed. |
+| `GET` | `/api/analytics/gateway-telemetry` | Saved gateway reachability and the latest optional read-only UPnP IGD sample. Rate limit tier: relaxed. |
 | `GET` | `/api/analytics/network-health-score` | Calculate overall network health score Rate limit tier: relaxed. |
 | `GET` | `/api/analytics/network-trends` | Get network performance trends over time Rate limit tier: relaxed. |
 | `GET` | `/api/analytics/topology/visualization` | Get network topology data optimized for visualization Rate limit tier: relaxed. |

@@ -33,6 +33,7 @@ class Config:
     PING_INTERVAL = int(os.environ.get('PING_INTERVAL', '600'))      # 10 minutes - gentle for home IoT devices
     SCAN_INTERVAL = int(os.environ.get('SCAN_INTERVAL', '86400'))    # Daily - prevents IoT device instability
     BANDWIDTH_INTERVAL = int(os.environ.get('BANDWIDTH_INTERVAL', '300'))  # 5 minutes - reasonable for home
+    GATEWAY_UPNP_IGD_IP = os.environ.get('GATEWAY_UPNP_IGD_IP', '')
 
     # Monitoring Settings
     PING_TIMEOUT = float(os.environ.get('PING_TIMEOUT', '3.0'))

@@ -24,7 +24,7 @@ from app import create_app
 from models import (
     db, Device, MonitoringData, PerformanceMetrics, Alert, Configuration,
     DeviceIpHistory, ConfigurationHistory, InterfaceBandwidth, NotificationHistory,
-    AlertSuppression, SecurityScan, SecurityEvent, WanCheck, DiscoveryRun
+    AlertSuppression, SecurityScan, SecurityEvent, WanCheck, DiscoveryRun, ServiceCheckSample, ServiceCheckTarget
 )
 from config import Config
 
@@ -147,6 +147,8 @@ def db_session(app):
         db.session.query(PerformanceMetrics).delete()
         db.session.query(InterfaceBandwidth).delete()
         db.session.query(WanCheck).delete()
+        db.session.query(ServiceCheckSample).delete()
+        db.session.query(ServiceCheckTarget).delete()
         db.session.query(DiscoveryRun).delete()
         db.session.query(SecurityScan).delete()
         db.session.query(SecurityEvent).delete()
@@ -166,6 +168,8 @@ def db_session(app):
             db.session.query(PerformanceMetrics).delete()
             db.session.query(InterfaceBandwidth).delete()
             db.session.query(WanCheck).delete()
+            db.session.query(ServiceCheckSample).delete()
+            db.session.query(ServiceCheckTarget).delete()
             db.session.query(DiscoveryRun).delete()
             db.session.query(SecurityScan).delete()
             db.session.query(SecurityEvent).delete()

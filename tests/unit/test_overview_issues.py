@@ -48,7 +48,7 @@ def test_groups_repeated_open_alerts_and_counts_resolved_repeats(db_session):
         'title': 'New open port', 'message': 'Most recent observation', 'severity': 'high',
         'first_at': oldest.created_at.isoformat() + 'Z', 'last_at': latest.created_at.isoformat() + 'Z',
         'count': 2, 'recent_count': 3, 'alert_id': latest.id, 'device_id': device.id, 'device_name': 'test-21',
-        'alert_type': 'security_new_service', 'acknowledged': False,
+        'alert_type': 'security_new_service', 'alert_subtype': 'port_443', 'acknowledged': False,
     }
     assert second['alert_id'] == another_port.id and second['recent_count'] == 1
     assert Alert.query.count() == 8

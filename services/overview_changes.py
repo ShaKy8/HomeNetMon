@@ -9,7 +9,7 @@ from sqlalchemy.orm import joinedload, load_only
 
 from models import Alert, Device, DeviceIpHistory
 
-RECOVERY_TYPES = ('device_recovery', 'wan_recovery')
+RECOVERY_TYPES = ('device_recovery', 'wan_recovery', 'service_check_recovery')
 PROBLEM_SEVERITIES = ('critical', 'high', 'warning', 'medium')
 SECURITY_TYPES = ('security_new_service', 'security_suspicious_port')
 DEVICE_FIELDS = (
@@ -73,7 +73,7 @@ def recent_overview_changes(since: datetime, as_of: datetime) -> dict:
             else:
                 title = 'IP address changed'
                 message = f'{event.old_ip_address} → {event.new_ip_address}'
-            device = event.device
+            device = None if alert_type in ('service_check_down', 'service_check_recovery') else event.device
             items[group] = {
                 'title': title,
                 'message': message,

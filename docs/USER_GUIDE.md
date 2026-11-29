@@ -13,8 +13,9 @@ count, and the header indicates whether live updates are connected.
   review time in this browser. The review window covers at most 30 days.
 - During connectivity issues, Overview brings the latest gateway and internet checks together with device
   alerts recorded within 15 minutes of the network alert. Similar timing suggests where to look first.
-- DNS and Web service show the latest resolver and HTTP results. A reachable gateway with a failing lookup
-  points you toward DNS. Open **Service checks** in Settings to change the starting hostname or web endpoint.
+- **Services** shows the latest results for DNS and LAN web checks. Expand a check to see 24-hour availability,
+  response time, and saved outage and recovery timestamps. **Service checks** in Settings manages these targets.
+- **Incident timeline** opens the gateway, external ping, DNS, and web check history in Trends.
 - **Discover devices** shows the server phase and elapsed time. The last successful result stays visible
   during another run and after a service restart. A sweep failure can still produce partial results from
   the neighbor table. Printers and configured exclusions are omitted from active discovery probes.
@@ -70,6 +71,15 @@ Network health, ping coverage, device rankings and host-interface throughput lab
 effective window. The bandwidth view uses at most seven days of telemetry and reports traffic on
 the HomeNetMon host's interfaces.
 
+- **Host bandwidth** also shows recorded gateway reachability. Compatible gateways can report physical WAN link
+  properties and aggregate byte counters through read-only UPnP. To enable that source, set `GATEWAY_UPNP_IGD_IP`
+  to the current private gateway address in the server environment and restart the app. A gateway with no supported
+  response still shows ping evidence. The counters are 32-bit snapshots that can wrap or reset. Per-device use and
+  physical port mapping require a source that reports them.
+- **Incidents** combines the failed probes in time order. It shows the first and last miss, the next adjacent reply
+  when available, and how many paired gateway or external probes replied. The window covers a maximum of 30 days.
+  **Download probe CSV** includes the window's recorded samples in UTC and omits DNS and HTTP targets.
+
 ## Network map (`/network-map`)
 
 A gateway-and-device-group view with labeled inferred relationships. Search or filter the device list
@@ -86,8 +96,10 @@ breakdown are available below coverage.
 ## Settings (`/settings`)
 
 - **Monitoring** covers range, check cadence, internet checks and retention.
-- **Service checks** tests a DNS hostname through the system resolver and optionally an HTTP or HTTPS
-  endpoint with a literal IPv4 address inside the monitored LAN. A 2xx response passes the web check.
+- **Service checks** has a starting DNS check and an optional LAN web check. Add up to six named checks and disable
+  them individually. DNS checks use the system resolver. A web check uses a literal IPv4 address inside the monitored
+  LAN and passes on an HTTP 2xx response. Two consecutive failures confirm an outage, and a later success records
+  recovery. Configured notification channels and quiet hours apply to both events.
 - **Notifications** covers thresholds, event policy, quiet hours, and push, email, webhook and Discord
   channels. The test buttons say whether they use saved settings or a draft URL.
 - **Appearance** controls the overview title. Each settings group shows pending changes and lets you
@@ -111,5 +123,7 @@ build and project information.
 | Performance … | Health score below threshold | Score recovers, or no data for a day |
 | New open port / Suspicious port open | Security scanner findings | The port closes |
 | Internet down / Gateway unreachable | Internet check failed repeatedly | Connectivity returns (with an "Internet restored" notice) |
+| Service check failed | A DNS or LAN web check failed twice in a row | A successful check records recovery, or the monitor is disabled, removed, or retargeted |
+| Service check recovered | A successful check ended a confirmed service outage | Informational |
 
-Anything still open after `alert_max_open_days` (30 by default) is resolved as stale.
+Other alerts still open after `alert_max_open_days` (30 by default) are resolved as stale.

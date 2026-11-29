@@ -25,7 +25,7 @@
 .overview-muted { color: var(--muted-ink); }
 .overview-signals {
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 1px;
     overflow: hidden;
     border: 1px solid var(--line);
@@ -66,8 +66,13 @@
 .overview-discovery-history summary { padding: .65rem 0; min-height: 44px; cursor: pointer; font-weight: 600; }
 .overview-discovery-history ul { padding-inline-start: 1.25rem; margin: 0 0 .55rem; }
 .overview-discovery-history li + li { margin-top: .2rem; }
+.overview-service { border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.overview-service summary { min-height: 44px; padding: .55rem 0; cursor: pointer; }
+.overview-service-summary { display: inline-flex; justify-content: space-between; flex-wrap: wrap; gap: .2rem .75rem; width: calc(100% - 1.5rem); vertical-align: top; }
+.overview-service-metrics:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .45rem .75rem; margin: .5rem 0; }
+.overview-service-metrics dd { margin: 0; }
+.overview-service-history { margin: .55rem 0; padding-inline-start: 1.25rem; }
 @media (max-width: 1120px) {
-    .overview-signals { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     .overview-changes { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 760px) {
@@ -358,14 +363,6 @@
             <small id="overview-gateway-time"></small>
         </div>
         <div class="overview-signal">
-            <span>DNS</span><strong id="overview-dns">Checking…</strong>
-            <small id="overview-dns-detail"></small>
-        </div>
-        <div class="overview-signal">
-            <span>Web service</span><strong id="overview-http">Checking…</strong>
-            <small id="overview-http-detail"></small>
-        </div>
-        <div class="overview-signal">
             <span>Critical devices</span><strong id="overview-critical">Checking…</strong>
             <small id="overview-critical-time"></small>
         </div>
@@ -375,10 +372,14 @@
         </div>
     </div>
     <div class="overview-panels">
+        <div class="overview-side-panels">
         <section class="overview-panel" aria-labelledby="overview-issues-title">
             <div class="overview-panel-heading">
                 <h2 id="overview-issues-title">Needs attention</h2>
-                <a href="{{ url_for('alerts') }}" class="small">Open alert inbox</a>
+                <div class="d-flex flex-wrap gap-2 small">
+                    <a href="{{ url_for('analytics') }}#incidents">Incident timeline</a>
+                    <a href="{{ url_for('alerts') }}">Open alert inbox</a>
+                </div>
             </div>
             <section class="overview-connectivity" id="overview-connectivity" aria-labelledby="overview-connectivity-title" hidden>
                 <div class="overview-panel-heading">
@@ -393,6 +394,35 @@
             <ul class="overview-issues" id="overview-issues"></ul>
             <p id="overview-issues-more" class="overview-muted small" hidden></p>
         </section>
+        <section class="overview-panel" aria-labelledby="overview-services-title">
+            <div class="overview-panel-heading">
+                <h2 id="overview-services-title">Service checks</h2>
+                <a href="{{ url_for('settings') }}#services" class="small">Manage checks</a>
+            </div>
+            <p id="overview-services-empty" class="overview-muted small">Waiting for service checks…</p>
+            <div id="overview-services"></div>
+            <template id="overview-service-template">
+                <details class="overview-service">
+                    <summary>
+                        <span class="overview-service-summary">
+                            <strong data-service-name></strong>
+                            <span data-service-state></span>
+                        </span>
+                    </summary>
+                    <p data-service-target class="overview-muted small"></p>
+                    <p data-service-latest class="small"></p>
+                    <p data-service-history-message class="overview-muted small" role="status"></p>
+                    <dl data-service-metrics class="overview-service-metrics small" hidden>
+                        <div><dt data-service-availability-label>Availability</dt><dd data-service-availability></dd></div>
+                        <div><dt data-service-average-label>Average response</dt><dd data-service-average></dd></div>
+                        <div><dt>Last outage</dt><dd data-service-outage></dd></div>
+                        <div><dt>Last recovery</dt><dd data-service-recovery></dd></div>
+                    </dl>
+                    <ul data-service-events class="overview-service-history small" aria-label="Recent outages and recoveries" hidden></ul>
+                </details>
+            </template>
+        </section>
+        </div>
         <div class="overview-side-panels">
             <section class="overview-panel" id="overview-changes" aria-labelledby="overview-changes-title">
                 <div class="overview-panel-heading">

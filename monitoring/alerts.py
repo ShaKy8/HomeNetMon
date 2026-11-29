@@ -205,7 +205,7 @@ class AlertManager:
             logger.info(f"Device recovery alert created for {device.display_name}")
         return recovery_alert
 
-    def resolve_alerts(self, dry_run=False):
+    def resolve_alerts(self, dry_run=False, *, service_check_ids=None):
         """Resolve open alerts whose condition has cleared.
 
         Runs once per AlertManager cycle (every 10 minutes) inside an app
@@ -223,9 +223,24 @@ class AlertManager:
         - new_device (informational): older than 24 h.
         - stale: any open alert older than ``alert_max_open_days`` (default 30).
 
+        With ``service_check_ids``, apply only the service producer's current outage set.
         Returns a dict of counts per rule. With ``dry_run=True`` nothing is
         written or emitted; the counts say what a real run would do.
         """
+        if service_check_ids is not None:
+            alerts = Alert.query.filter_by(alert_type='service_check_down', resolved=False).filter(
+                Alert.alert_subtype.not_in(service_check_ids)
+            ).all()
+            if not dry_run and alerts:
+                now = datetime.utcnow()
+                for alert in alerts:
+                    alert.resolved = True
+                    alert.resolved_at = now
+                db.session.commit()
+                for alert in alerts:
+                    self._emit_alert_update(alert, 'resolved')
+            return {'service_check_down': len(alerts)}
+
         counts = {'device_down': 0, 'high_latency': 0, 'performance': 0, 'new_device': 0, 'stale': 0}
         if not self.app:
             logger.error("No Flask app context available for alert resolving")
@@ -318,6 +333,7 @@ class AlertManager:
                 stale_alerts = Alert.query.filter(
                     Alert.resolved == False,
                     Alert.created_at < stale_cutoff,
+                    Alert.alert_type != 'service_check_down',
                 ).all()
                 for alert in stale_alerts:
                     _resolve(alert, 'stale', '[auto-resolved: stale]')
@@ -540,6 +556,8 @@ This is an automated message from HomeNetMon.
         'wan_down': ('🌐 Internet down', 'urgent', 'rotating_light,globe_with_meridians'),
         'gateway_down': ('🌐 Gateway unreachable', 'urgent', 'rotating_light,globe_with_meridians'),
         'wan_recovery': ('🌐 Internet restored', 'default', 'white_check_mark,globe_with_meridians'),
+        'service_check_down': ('Service check failed', 'default', 'warning'),
+        'service_check_recovery': ('Service check recovered', 'default', 'white_check_mark'),
         'performance': ('📉 Performance degraded', 'default', 'chart_with_downwards_trend'),
     }
 
@@ -550,7 +568,9 @@ This is an automated message from HomeNetMon.
         link = f"{base}/alerts?alert_id={alert.id}"
         if alert.alert_type.startswith('security_'):
             return f"{link}&alert_type_prefix=security_"
-        if alert.device_id and alert.alert_type not in ('wan_down', 'wan_recovery', 'gateway_down'):
+        if alert.device_id and alert.alert_type not in (
+            'wan_down', 'wan_recovery', 'gateway_down', 'service_check_down', 'service_check_recovery',
+        ):
             return f"{link}&device_id={alert.device_id}"
         return link
 
@@ -643,7 +663,8 @@ This is an automated message from HomeNetMon.
         self._stop_event.set()
         self.is_running = False
 
-    def create_alert(self, device_id, alert_type, severity, message, subtype=None, notify=True, resolved=False):
+    def create_alert(self, device_id, alert_type, severity, message, subtype=None, notify=True, resolved=False, *,
+                     created_at=None):
         """Create an alert through the shared pipeline: dedup, suppression rules,
         correlation, priority, commit, notifications (per NotificationPolicy), WebSocket emit.
 
@@ -668,6 +689,8 @@ This is an automated message from HomeNetMon.
 
         alert = Alert(device_id=device_id, alert_type=alert_type, alert_subtype=subtype,
                       severity=severity, message=message)
+        if created_at is not None:
+            alert.created_at = created_at
         if resolved:
             alert.resolved = True
             alert.resolved_at = datetime.utcnow()

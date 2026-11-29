@@ -10,7 +10,7 @@ from typing import Dict, Any, List, Optional, Callable
 from dataclasses import dataclass
 from core.host_policy import lan_service_url_problem
 from models import db, Configuration, ConfigurationHistory
-from monitoring.service_checks import DNS_KEY, DNS_NAME_ERROR, HTTP_KEY, valid_dns_name
+from monitoring.service_checks import DNS_KEY, DNS_NAME_ERROR, HTTP_KEY, MONITORS_KEY, stored_monitors, valid_dns_name
 from services.device_counts import current_network_range
 
 logger = logging.getLogger(__name__)
@@ -155,6 +155,10 @@ class ConfigurationService:
             HTTP_KEY: ConfigValidationRule(
                 validator=lambda v: v == '' or lan_service_url_problem(v, current_network_range()) is None,
                 error_message='Use a private IPv4 HTTP or HTTPS URL inside the configured home subnet.'
+            ),
+            MONITORS_KEY: ConfigValidationRule(
+                validator=lambda v: stored_monitors(v) is not None,
+                error_message='Update named monitors through the service checks settings.'
             ),
             'security_scan_interval_hours': ConfigValidationRule(
                 validator=lambda v: self._validate_integer_range(v, 1, 168),

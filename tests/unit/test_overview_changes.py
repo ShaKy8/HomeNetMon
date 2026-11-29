@@ -37,6 +37,20 @@ def test_window_counts_recorded_problems_and_verified_recoveries(db_session, sam
     assert changes['devices'] == {'count': 0, 'items': []}
 
 
+def test_service_changes_show_the_monitor_message_without_its_gateway_anchor(db_session, sample_device):
+    down = _alert(sample_device, 'service_check_down', AS_OF - timedelta(minutes=2), message='DNS failed twice')
+    recovered = _alert(sample_device, 'service_check_recovery', AS_OF, severity='info',
+                       message='DNS is responding again', resolved=True)
+    db_session.add_all([down, recovered])
+    db_session.commit()
+
+    changes = recent_overview_changes(SINCE, AS_OF)
+    problem, recovery = changes['problems']['items'][0], changes['recoveries']['items'][0]
+    assert (problem['alert_id'], problem['title']) == (down.id, 'Service check failed')
+    assert (recovery['alert_id'], recovery['title']) == (recovered.id, 'Service check recovered')
+    assert problem['device_name'] is None and recovery['device_name'] is None
+
+
 def test_latest_alert_is_linked_and_counts_include_groups_outside_display_limit(db_session, sample_device):
     rows = [
         _alert(sample_device, 'performance', SINCE + timedelta(minutes=1), subtype='performance_warning'),

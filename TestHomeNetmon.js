@@ -270,6 +270,7 @@ test.describe('Dashboard', () => {
   });
 
   test('discovery history preserves the last success through newer runs and an offline fetch', async ({ page }) => {
+    await page.route('**/socket.io/**', route => route.abort());
     const stamp = '2026-11-29T18:10:00Z';
     let lastSuccess = {
       scan_id: 41, status: 'completed', finished_at: '2026-11-28T18:04:00Z',
@@ -430,6 +431,133 @@ test.describe('Dashboard', () => {
 });
 
 test.describe('Service checks and availability', () => {
+  test('named service checks retain details on refresh and expose durable history', async ({ page }) => {
+    const current = new Date().toISOString();
+    const earlier = new Date(Date.now() - 150000).toISOString();
+    const monitor = {id: 'media', kind: 'http', name: 'Media <server>', enabled: true, status: 'up',
+      target: 'http://192.168.1.10/', latest: {up: true, checked_at: current, detail: 'HTTP 200', response_ms: 23},
+      history: {hours: 24, availability_pct: 75, successful_checks: 3, total_checks: 4, avg_response_ms: 27,
+        last_outage_at: earlier, last_recovery_at: current, events: [
+          {transition: 'recovery', checked_at: current, detail: 'HTTP 200'},
+          {transition: 'outage', checked_at: earlier, detail: 'HTTP request timed out'},
+        ]}};
+    await page.route('**/api/monitoring/wan?hours=1', route => {
+      const {history, ...state} = monitor;
+      return route.fulfill({json: {
+        last_check: current, gateway: {up: true}, internet: {up: true},
+        service_checks: {check_interval: 120, monitors: [state]},
+      }});
+    });
+    let historyRequests = 0;
+    await page.route('**/api/monitoring/service-checks', route => {
+      historyRequests++;
+      return route.fulfill({json: {monitors: [monitor]}});
+    });
+    await page.addInitScript(() => localStorage.setItem('homenetmon-theme', 'dark'));
+    await page.goto('/');
+    const panel = page.getByRole('region', {name: 'Service checks'});
+    const service = panel.locator('details').filter({hasText: 'Media <server>'});
+    await expect(service.locator('summary')).toContainText('Responding');
+    expect(historyRequests).toBe(0);
+    await service.locator('summary').press('Enter');
+    await expect(service).toContainText('HTTP 200 · 23 ms');
+    await expect(service).toContainText('75% · 3/4 checks passed');
+    await expect(service).toContainText('27 ms');
+    await expect(service.getByRole('list', {name: 'Recent outages and recoveries'})).toContainText('HTTP request timed out');
+    monitor.status = 'degraded';
+    monitor.latest = {up: false, checked_at: current, detail: 'HTTP 503', response_ms: 17};
+    await page.getByRole('button', {name: 'Reload data'}).click();
+    await expect(service.locator('summary')).toContainText('Intermittent');
+    await expect(service).toHaveAttribute('open', '');
+    await expect(service).toContainText('75% · 3/4 checks passed');
+    await expect(page.locator('#overview-issues')).toContainText('Media <server> is intermittent');
+  });
+
+  test('settings edit, validate, save, and discard named service checks', async ({ page }) => {
+    const existing = {id: 'office', kind: 'dns', name: 'Office resolver', target: 'example.com', enabled: true};
+    const saved = {dns_name: 'example.com', http_url: '', max_named_monitors: 6, monitors: [existing]};
+    const writes = [];
+    await page.route('**/api/monitoring/service-checks', route => {
+      if (route.request().method() === 'PUT') {
+        const body = route.request().postDataJSON();
+        writes.push(body);
+        if (body.monitors[1]?.target === 'http://198.51.100.10/') return route.fulfill({status: 400, json: {
+          message: 'Use a private IPv4 address inside the configured home subnet.', details: {field: 'monitors.1.target'},
+        }});
+        saved.monitors = body.monitors.map(monitor => ({id: 'second', ...monitor}));
+      }
+      return route.fulfill({json: saved});
+    });
+    await page.setViewportSize({width: 390, height: 844});
+    await page.addInitScript(() => localStorage.setItem('homenetmon-theme', 'light'));
+    await page.goto('/settings#services');
+    const first = page.getByRole('group', {name: 'Named check 1'});
+    await expect(first.getByLabel('Name', {exact: true})).toHaveValue('Office resolver');
+    await expect(first.getByLabel('DNS hostname')).toHaveValue('example.com');
+    await page.getByRole('button', {name: 'Add check', exact: true}).click();
+    const second = page.getByRole('group', {name: 'Named check 2'});
+    const name = second.getByLabel('Name', {exact: true});
+    await expect(name).toBeFocused();
+    await name.fill('Media server');
+    const target = second.getByLabel('LAN web URL');
+    await target.fill('http://198.51.100.10/');
+    await page.getByRole('button', {name: 'Save service checks'}).click();
+    await expect(target).toHaveAttribute('aria-invalid', 'true');
+    await target.fill('http://192.168.1.10/');
+    await page.getByRole('button', {name: 'Save service checks'}).click();
+    await expect(page.locator('#services-status')).toHaveText('Changes saved.');
+    expect(writes.at(-1)).toEqual({monitors: [existing, {
+      kind: 'http', name: 'Media server', target: 'http://192.168.1.10/', enabled: true,
+    }]});
+    await second.getByRole('button', {name: 'Remove check 2'}).click();
+    await expect(second).toHaveCount(0);
+    await page.getByRole('button', {name: 'Discard changes'}).click();
+    await expect(name).toHaveValue('Media server');
+    await expect(page.getByRole('button', {name: 'Save service checks'})).toBeDisabled();
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  });
+
+  test('Overview combines live service failures with the matching saved alert', async ({ page }) => {
+    const stamp = new Date().toISOString();
+    const media = {id: 'media', kind: 'http', name: 'Media server', target: 'http://192.168.1.10/',
+      enabled: true, status: 'down', latest: {up: false, checked_at: stamp, detail: 'HTTP 503'}};
+    let monitors = [media];
+    const alerts = [
+      {title: 'Service unavailable', message: 'Media server failed two checks', alert_type: 'service_check_down',
+        alert_subtype: media.id, alert_id: 91, device_id: 7, device_name: 'Router', severity: 'warning',
+        count: 1, recent_count: 3, first_at: stamp, last_at: stamp},
+      {title: 'New open port', message: 'New local web service', alert_type: 'security_new_service',
+        alert_subtype: media.id, alert_id: 92, device_id: 8, device_name: 'Office printer',
+        count: 1, recent_count: 1, first_at: stamp, last_at: stamp},
+    ];
+    await page.route('**/api/monitoring/wan?hours=1', route => route.fulfill({json: {
+      last_check: stamp, gateway: {up: true}, internet: {up: true}, service_checks: {monitors},
+    }}));
+    await page.route('**/api/monitoring/overview', route => route.fulfill({json: {
+      as_of: stamp, issues: alerts, issue_count: alerts.length,
+    }}));
+    await page.goto('/');
+    const issues = page.locator('#overview-issues');
+    const failure = issues.getByRole('link', {name: 'Media server failed'});
+    await expect(failure).toHaveCount(1);
+    await expect(failure).toHaveAttribute('href', /alert_id=91/);
+    await expect(issues.getByRole('listitem').filter({hasText: 'Media server failed'})).toContainText('3 reports in 7 days');
+    await expect(issues).toContainText('Gateway reachable · HTTP 503');
+    await expect(issues).not.toContainText('Service unavailable · Router');
+    await expect(issues.getByRole('link', {name: 'New open port · Office printer'})).toHaveAttribute('href', /alert_id=92/);
+
+    monitors = [{...media, enabled: false, status: 'disabled', latest: null}];
+    await page.getByRole('button', {name: 'Reload data'}).click();
+    await expect(issues.getByRole('link', {name: 'Media server · recorded outage'})).toHaveAttribute('href', /alert_id=91/);
+    await expect(issues).toContainText('Current check: disabled.');
+    await expect(failure).toHaveCount(0);
+    monitors = [];
+    await page.getByRole('button', {name: 'Reload data'}).click();
+    await expect(issues.getByRole('link', {name: 'Recorded service outage', exact: true})).toHaveAttribute('href', /alert_id=91/);
+    await expect(issues).toContainText('This check is no longer configured.');
+    await expect(issues.getByRole('link', {name: 'New open port · Office printer'})).toHaveCount(1);
+  });
+
   test('Overview separates DNS and web results and opens their settings', async ({ page }) => {
     const stamp = new Date().toISOString();
     const saved = {dns_name: 'example.com', http_url: 'http://192.168.1.10/', check_interval: 120,
@@ -451,8 +579,9 @@ test.describe('Service checks and availability', () => {
     });
 
     await page.goto('/');
-    await expect(page.locator('#overview-dns')).toHaveText('Failed');
-    await expect(page.locator('#overview-http')).toHaveText('Responding');
+    const checks = page.getByRole('region', {name: 'Service checks'});
+    await expect(checks.locator('summary').filter({hasText: 'DNS lookup'})).toContainText('Failed');
+    await expect(checks.locator('summary').filter({hasText: 'Web service'})).toContainText('Responding');
     await expect(page.locator('#overview-issues')).toContainText('Gateway reachable · DNS query timed out');
     await page.getByRole('link', {name: 'DNS lookup failed'}).click();
     await expect(page).toHaveURL(/\/settings#services$/);
@@ -561,6 +690,36 @@ test.describe('Alerts page', () => {
 });
 
 test.describe('Redesigned workspaces', () => {
+  test('Incident timeline pairs probe evidence and downloads the selected UTC window', async ({ page }) => {
+    await page.setViewportSize({width: 390, height: 844});
+    await page.addInitScript(() => localStorage.setItem('homenetmon-theme', 'dark'));
+    const through = new Date(Date.now() - 1000).toISOString();
+    const earlier = new Date(Date.parse(through) - 120000).toISOString();
+    const requestedHours = [];
+    await page.route('**/api/monitoring/incidents?*', route => {
+      const hours = new URL(route.request().url()).searchParams.get('hours');
+      requestedHours.push(hours);
+      return route.fulfill({json: {
+        since: new Date(Date.parse(through) - Number(hours) * 3600000).toISOString(), through, incident_count: 1,
+        probes: {external: {samples: 15, misses: 2, loss_pct: 13.33, avg_response_ms: 16.2, peak_response_ms: 18}},
+        incidents: [{kind: 'external', name: '1.1.1.1', first: earlier, last: earlier, next_reply: through,
+          misses: 2, companion_checks: 2, companion_replies: 2}],
+      }});
+    });
+    await page.goto('/');
+    await page.getByRole('link', {name: 'Incident timeline'}).click();
+    await expect(page.getByRole('tab', {name: 'Incidents'})).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#incident-probes')).toContainText('13.33%');
+    await expect(page.locator('#incident-rows')).toContainText('Gateway replied in 2 of 2 paired checks');
+    await page.getByLabel('Time range').selectOption('2160');
+    const downloadLink = page.getByRole('link', {name: 'Download probe CSV'});
+    await expect(downloadLink).toHaveAttribute('href', /incidents\.csv\?hours=720&through=/);
+    expect(requestedHours).toEqual(['24', '720']);
+    expect(await page.locator('body').evaluate(body => body.scrollWidth <= body.clientWidth + 1)).toBeTruthy();
+    const [download] = await Promise.all([page.waitForEvent('download'), downloadLink.click()]);
+    expect(download.suggestedFilename()).toMatch(/^homenetmon-connection-\d{4}-\d{2}-\d{2}\.csv$/);
+  });
+
   test('Trends preserves the selected range and labels the host bandwidth cap', async ({ page }) => {
     await page.goto('/analytics?hours=720#bandwidth');
     await expect(page.locator('#analytics-range')).toHaveValue('720');
@@ -570,6 +729,31 @@ test.describe('Redesigned workspaces', () => {
     await expect(page.locator('#analytics-range')).toHaveValue('720');
     await page.getByRole('tab', {name: 'Host bandwidth'}).click();
     await expect(page.locator('#trends-bandwidth-note')).toContainText('Host network interfaces');
+  });
+
+  test('Trends separates observed Gateway reachability and optional raw WAN data', async ({ page }) => {
+    const checkedAt = new Date().toISOString();
+    let telemetry = {state: 'unavailable'};
+    await page.route('**/api/analytics/gateway-telemetry?*', route => route.fulfill({json: {
+      gateway: '192.168.1.1',
+      observed: {state: 'reachable', checked_at: checkedAt, successful_checks: 42, checks: 43, avg_rtt_ms: 0.7},
+      telemetry,
+    }}));
+    await page.goto('/analytics#bandwidth');
+    await expect(page.locator('#trends-gateway-observed')).toContainText('42 of 43 checks replied');
+    await expect(page.locator('#trends-gateway-reported')).toContainText('UPnP WAN telemetry is unavailable');
+    await expect(page.locator('#trends-gateway-fields')).toBeHidden();
+    await expect(page.getByRole('heading', {name: 'Host interface throughput'})).toBeVisible();
+
+    telemetry = {state: 'partial', source: 'UPnP IGD WANCommonInterfaceConfig:1', checked_at: checkedAt,
+      physical_link: 'Up', max_downstream_bps: 100000000, rx_bytes: 0, tx_bytes: null};
+    await page.getByRole('button', {name: 'Reload data'}).click();
+    await expect(page.locator('#trends-gateway-reported')).toContainText('Some router-reported values are unavailable');
+    await expect(page.locator('#trends-gateway-link')).toHaveText('Up');
+    await expect(page.locator('#trends-gateway-max-down')).toHaveText('100 Mbps');
+    await expect(page.locator('#trends-gateway-rx')).toHaveText('0 bytes');
+    await expect(page.locator('#trends-gateway-tx')).toHaveText('—');
+    await expect(page.locator('#trends-gateway-counter-note')).toBeVisible();
   });
 
   test('Security distinguishes unscanned coverage from zero observed ports', async ({ page }) => {

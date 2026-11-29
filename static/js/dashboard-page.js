@@ -279,6 +279,8 @@ async function loadDevices() {
 
 let latestSummary;
 let wanState;
+let serviceHistories;
+let serviceHistoryRequest;
 let monitorStatus;
 let issueSignature;
 const overviewCheckKey = 'homenetmon-overview-checked-at';
@@ -349,9 +351,27 @@ async function loadWan() {
         const response = await fetch('/api/monitoring/wan?hours=1');
         if (!response.ok) throw new Error();
         applyWan(await response.json());
+        if (!inventoryView && document.querySelector('#overview-services details[open]')) await loadServiceHistories();
     } catch {
         applyWan(null);
     }
+}
+
+function serviceHistoryKey({id, kind, target}) {
+    return JSON.stringify([id, kind, target]);
+}
+
+function loadServiceHistories() {
+    if (!serviceHistoryRequest) {
+        serviceHistoryRequest = apiRequest('/api/monitoring/service-checks')
+            .then(({monitors}) => { serviceHistories = new Map(monitors.map(m => [serviceHistoryKey(m), m.history])); })
+            .catch(() => { serviceHistories = null; })
+            .finally(() => {
+                serviceHistoryRequest = null;
+                renderOverview();
+            });
+    }
+    return serviceHistoryRequest;
 }
 
 function applyWan(data) {
@@ -504,32 +524,84 @@ function setSignal(id, label, tone, timeId, time) {
 
 function renderServiceChecks(gatewayReachable) {
     const services = wanState?.service_checks;
-    const issues = [];
-    for (const [kind, target, label, passing] of [
-        ['dns', services?.dns_name, 'DNS lookup', 'Resolved'],
-        ['http', services?.http_url, 'Web service', 'Responding'],
-    ]) {
-        const result = services?.checks?.[kind];
-        const problem = kind === 'http' ? services?.http_problem : null;
-        const checked = checkedTime(result?.checked_at);
-        const stale = checked && Date.now() - Date.parse(result.checked_at) > 3000 * (services.check_interval || 120);
-        const failed = checked && result?.up === false;
-        const up = checked && result?.up === true;
-        const status = !services ? (wanState === undefined ? 'Checking…' : 'Status unavailable') :
-            !target ? 'Disabled' : problem ? 'Needs configuration' : stale ? 'Check is stale' :
-            up ? passing : failed ? 'Failed' : 'Waiting for first check';
-        const detail = [problem || result?.detail, checked ? `Checked at ${checked}` : ''].filter(Boolean).join(' · ');
-        setSignal(`overview-${kind}`, status, problem || stale || failed ? 'attention' : up ? 'good' : '',
-            `overview-${kind}-detail`, detail);
-        if (target && (problem || stale || failed)) {
-            const reason = problem || (stale ? `Last checked at ${checked}` : result.detail);
-            const outcome = problem ? 'needs configuration' : stale ? 'is stale' : 'failed';
-            issues.push({label: `${label} ${outcome}`,
-                detail: [gatewayReachable ? 'Gateway reachable' : '', reason].filter(Boolean).join(' · '),
-                href: '/settings#services'});
+    const list = document.getElementById('overview-services');
+    const empty = document.getElementById('overview-services-empty');
+    const monitors = services ? (services.monitors ?? [
+        ['dns', services.dns_name, 'DNS lookup', null],
+        ['http', services.http_url, 'Web service', services.http_problem],
+    ].filter(([, target]) => target).map(([kind, target, name, problem]) => ({
+        id: `legacy-${kind}`, kind, target, name, problem, enabled: true, latest: services.checks?.[kind],
+    }))).filter(monitor => !(monitor.legacy && !monitor.target)) : [];
+    empty.hidden = monitors.length > 0;
+    if (!empty.hidden) empty.textContent = !services
+        ? (wanState === undefined ? 'Waiting for service checks…' : 'Service check status is unavailable.')
+        : 'No service checks configured.';
+    const existing = new Map(Array.from(list.children, row => [row.dataset.serviceId, row]));
+    const template = document.getElementById('overview-service-template');
+    const evidence = new Map();
+    monitors.forEach((monitor, index) => {
+        const {id, kind, target, name, latest, problem} = monitor;
+        const history = serviceHistories?.get(serviceHistoryKey(monitor));
+        const checked = localDateTime(latest?.checked_at);
+        const stale = checked && Date.now() - Date.parse(latest.checked_at) > 3000 * (services.check_interval || 120);
+        const failed = checked && latest?.up === false;
+        const up = checked && latest?.up === true;
+        const intermittent = monitor.status === 'degraded';
+        const live = monitor.enabled !== false;
+        const needsAttention = live && (problem || stale || failed || intermittent);
+        const status = !live ? 'Disabled' : problem ? 'Needs configuration' : stale ? 'Check is stale' :
+            intermittent ? 'Intermittent' : up ? (kind === 'dns' ? 'Resolved' : 'Responding') :
+            failed ? 'Failed' : 'Waiting for first check';
+        let row = existing.get(id);
+        if (!row) {
+            row = template.content.firstElementChild.cloneNode(true);
+            row.dataset.serviceId = id;
+            row.addEventListener('toggle', () => {
+                if (row.open) loadServiceHistories();
+            });
         }
-    }
-    return issues;
+        existing.delete(id);
+        const content = field => row.querySelector(`[data-service-${field}]`);
+        content('name').textContent = name;
+        const state = content('state');
+        state.textContent = status;
+        state.dataset.tone = needsAttention ? 'attention' : live && up ? 'good' : '';
+        content('target').textContent = [kind === 'dns' ? 'DNS' : 'LAN web', target].filter(Boolean).join(' · ');
+        const response = milliseconds => Number.isFinite(milliseconds)
+            ? (milliseconds < 1 ? '<1 ms' : `${Math.round(milliseconds)} ms`) : '';
+        content('latest').textContent = [problem || latest?.detail,
+            response(latest?.response_ms), checked ? `Checked ${checked}` : ''].filter(Boolean).join(' · ');
+        const hours = history?.hours || 24;
+        content('availability-label').textContent = `Availability · ${hours}h`;
+        content('average-label').textContent = `Avg. successful response · ${hours}h`;
+        const historyMessage = content('history-message');
+        historyMessage.hidden = Boolean(history);
+        if (!history) historyMessage.textContent = serviceHistories === undefined ? 'Loading history…' : 'History unavailable.';
+        content('metrics').hidden = !history;
+        content('availability').textContent = Number.isFinite(history?.availability_pct)
+            ? `${history.availability_pct.toLocaleString([], {maximumFractionDigits: 1})}% · ${history.successful_checks}/${history.total_checks} checks passed`
+            : 'No checks recorded';
+        content('average').textContent = response(history?.avg_response_ms) || 'No successful checks';
+        content('outage').textContent = localDateTime(history?.last_outage_at) || 'None recorded';
+        content('recovery').textContent = localDateTime(history?.last_recovery_at) || 'None recorded';
+        const events = content('events');
+        events.hidden = !history?.events?.length;
+        events.replaceChildren(...(history?.events || []).map(event => {
+            const item = document.createElement('li');
+            item.textContent = [event.transition === 'recovery' ? 'Recovered' : 'Outage',
+                localDateTime(event.checked_at), event.detail].filter(Boolean).join(' · ');
+            return item;
+        }));
+        if (list.children[index] !== row) list.insertBefore(row, list.children[index] || null);
+        const reason = problem || (stale ? `Last checked ${checked}` : latest?.detail);
+        const outcome = problem ? 'needs configuration' : stale ? 'is stale' : intermittent ? 'is intermittent' : 'failed';
+        const issue = needsAttention ? {label: `${name} ${outcome}`,
+            detail: [gatewayReachable ? 'Gateway reachable' : '', reason].filter(Boolean).join(' · '),
+            href: '/settings#services'} : null;
+        evidence.set(id, {name, status, issue});
+    });
+    existing.forEach(row => row.remove());
+    return evidence;
 }
 
 function renderOverview() {
@@ -579,15 +651,22 @@ function renderOverview() {
     if (monitorStatus && !monitorStatus.healthy) {
         issues.push({label: 'Some background checks are stale', detail: 'Review service health for the affected checks.', href: '/about'});
     }
-    issues.push(...renderServiceChecks(checked && !stale && wanState.gateway?.up === true));
+    const serviceChecks = renderServiceChecks(checked && !stale && wanState.gateway?.up === true);
+    const serviceDefinitions = wanState?.service_checks?.monitors;
+    const serviceAlertIds = new Set(groups.filter(group => group.alert_type === 'service_check_down')
+        .map(group => group.alert_subtype));
+    for (const [id, check] of serviceChecks) {
+        if (check.issue && !serviceAlertIds.has(id)) issues.push(check.issue);
+    }
 
     for (const group of groups) {
+        const serviceAlert = group.alert_type === 'service_check_down';
         const first = localDateTime(group.first_at);
         const latest = localDateTime(group.last_at);
         const repeated = group.count > 1;
         const recurring = group.recent_count > 1;
         const actions = [];
-        if ((repeated || recurring) && group.alert_id) actions.push(['Latest alert', overviewAlertLink(group, 'active')]);
+        if (!serviceAlert && (repeated || recurring) && group.alert_id) actions.push(['Latest alert', overviewAlertLink(group, 'active')]);
         if (group.alert_type === 'device_down' && critical.some(device => device.id === group.device_id)) {
             actions.push(['Device details', `/device/${Number(group.device_id)}`]);
         }
@@ -601,10 +680,23 @@ function renderOverview() {
             latest ? `${first && first !== latest ? 'Latest' : 'Reported'} ${latest} (${formatLastSeen(group.last_at).toLowerCase()})` : '',
             connectionRecovered ? 'Latest connection check passed' : '',
         ].filter(Boolean).join(' · ');
-        const href = recurring && !repeated ? overviewAlertLink(group, 'all', false, 168) :
+        let label = [group.title, group.device_name].filter(Boolean).join(' · ');
+        let detail = group.message;
+        let href = recurring && !repeated ? overviewAlertLink(group, 'all', false, 168) :
             overviewAlertLink(group, 'active', !repeated);
-        issues.push({label: [group.title, group.device_name].filter(Boolean).join(' · '), detail: group.message,
-            href, meta, actions, urgent: ['critical', 'high', 'warning'].includes(severity)});
+        if (serviceAlert) {
+            const current = serviceChecks.get(group.alert_subtype);
+            const definition = serviceDefinitions?.find(check => check.id === group.alert_subtype);
+            const name = current?.name || definition?.name;
+            const currentStatus = current ? `Current check: ${current.status.toLowerCase()}.` :
+                definition?.enabled === false ? 'This check is disabled.' :
+                Array.isArray(serviceDefinitions) && group.alert_subtype ? 'This check is no longer configured.' :
+                    'Current check status is unavailable.';
+            label = current?.issue?.label || (name ? `${name} · recorded outage` : 'Recorded service outage');
+            detail = current?.issue?.detail || [currentStatus, group.message].filter(Boolean).join(' ');
+            href = overviewAlertLink(group, 'active');
+        }
+        issues.push({label, detail, href, meta, actions, urgent: ['critical', 'high', 'warning'].includes(severity)});
     }
     for (const device of critical) {
         if (groups.some(group => group.alert_type === 'device_down' && group.device_id === device.id)) continue;

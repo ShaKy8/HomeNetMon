@@ -6,7 +6,7 @@ Where this file and the code disagree, the code is right: follow the code and co
 
 ## 1. What this project is
 
-HomeNetMon is a Flask + SQLAlchemy + Socket.IO web app that monitors the devices on one home or small-office subnet (a single `/24`). It discovers devices (kernel ARP table plus an nmap ping sweep), pings them on an interval, checks the internet link, port-scans on a schedule, raises alerts, sends notifications (ntfy push, email, webhook, Discord) and serves a server-rendered Bootstrap dashboard with live WebSocket updates. It is not meant for corporate networks. Current version: 2.14.0.
+HomeNetMon is a Flask + SQLAlchemy + Socket.IO web app that monitors the devices on one home or small-office subnet (a single `/24`). It discovers devices (kernel ARP table plus an nmap ping sweep), pings them on an interval, checks the internet link, port-scans on a schedule, raises alerts, sends notifications (ntfy push, email, webhook, Discord) and serves a server-rendered Bootstrap dashboard with live WebSocket updates. It is not meant for corporate networks. Current version: 2.15.0.
 
 Three properties shape every decision:
 
@@ -199,8 +199,8 @@ Responses get security headers and a CSP that allows scripts only from this orig
 | `NetworkScanner` | `monitoring/scanner.py` (`start_continuous_scan`) | ARP plus nmap discovery, identity (hostname, vendor, mDNS, DHCP leases), classification, `new_device` alerts | `scan_interval`, 86400 s |
 | `DeviceMonitor` | `monitoring/monitor.py` | Pings `device_counts.monitored_devices()`, confirms presence by ARP after a failed ping, writes `MonitoringData`, pushes live status, archives stale devices | `ping_interval`, 600 s |
 | `AlertManager` | `monitoring/alerts.py` | Device-down and latency checks, then `resolve_alerts()` | 600 s |
-| `WanMonitor` | `monitoring/wan_monitor.py` | Pings the gateway and `wan_check_target`; `WanCheck` rows; internet and gateway alerts; DNS and optional LAN web service checks | WAN `wan_check_interval`, 60 s; service checks at most every 120 s |
-| `BandwidthMonitor` | `monitoring/bandwidth_monitor.py` | Host interface counters into `InterfaceBandwidth` | `bandwidth_interval`, 300 s |
+| `WanMonitor` | `monitoring/wan_monitor.py` | Gateway and external pings; persisted DNS and LAN web checks; connectivity and service alerts | WAN `wan_check_interval`, 60 s; service checks at most every 120 s |
+| `BandwidthMonitor` | `monitoring/bandwidth_monitor.py` | Host counters into `InterfaceBandwidth` and optional read-only UPnP gateway observations | `bandwidth_interval`, 300 s |
 | `PerformanceMonitor` | `services/performance_monitor.py` | Health scores from ping data into `PerformanceMetrics` | 300 s |
 | `ResourceMonitor` | `services/resource_monitor.py` | Runs `services/retention.py` hourly; pushes if the outside watchdog goes silent | 300 s |
 | `SecurityScanner` | `services/security_scanner.py` | nmap port scans, `SecurityScan` / `SecurityEvent` rows, port alerts | runs only when the environment has `SECURITY_SCANNING_ENABLED=true` |
@@ -213,10 +213,12 @@ Precedence: a runtime `Configuration` row (written by the Settings page) beats `
 
 ### Data
 
-Models, all in `models.py`: `Device`, `DeviceIpHistory`, `DiscoveryRun`, `MonitoringData`, `Alert`, `AlertSuppression`, `Configuration`, `ConfigurationHistory`, `InterfaceBandwidth`, `NotificationHistory`, `SecurityScan`, `SecurityEvent`, `PerformanceMetrics`, `WanCheck`.
+Models, all in `models.py`: `Device`, `DeviceIpHistory`, `DiscoveryRun`, `MonitoringData`, `Alert`, `AlertSuppression`, `Configuration`, `ConfigurationHistory`, `InterfaceBandwidth`, `NotificationHistory`, `SecurityScan`, `SecurityEvent`, `PerformanceMetrics`, `WanCheck`, `ServiceCheckTarget`, `ServiceCheckSample`.
 
 - Tables are created by `db.create_all()` at start-up. There is no migration framework.
 - Discovery keeps active progress in the worker and saves terminal snapshots in `DiscoveryRun` after inventory writes. Timing uses a monotonic clock. The status API can restore the latest recorded outcome when a worker has just started.
+- Service probes save UTC results and elapsed time under the target configuration used for the check. Two consecutive failures confirm an outage. The first later success records recovery. Retention preserves the latest state of active targets.
+- The incident view and CSV read persisted WAN and service samples. Misses are grouped by probe and target. Sampling gaps longer than three minutes for pings or six minutes for services split spans.
 - Timestamps are naive UTC (`datetime.utcnow()`); serializers append `Z`. The local clock is used on purpose where a person thinks in local time (quiet hours, daily suppression windows).
 - `Device.ip_address` is unique and nullable (cleared when another MAC takes the address). `Device.status` is derived from `last_seen` and `constants.DEVICE_DOWN_AFTER_SECONDS`.
 - `Device.to_dict()` (one device) and `Device.to_dict_fast()` (lists, fed by `batch_get_device_data()`) must keep the same core keys; a test checks it.

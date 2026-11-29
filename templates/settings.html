@@ -57,10 +57,17 @@
 .settings-field-error { color: var(--attention); }
 .settings-status[data-state="saved"], .channel-test-result[data-state="saved"] { color: var(--good); }
 .settings-danger { border-top: 1px solid var(--line); margin-top: 1.5rem; padding-top: 1rem; }
+.service-monitor-row { padding: .8rem 0; border-top: 1px solid var(--line); }
+.service-monitor-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(7.5rem, .7fr) minmax(0, 1.6fr); gap: .75rem; }
+.service-monitor-row .form-select, .service-monitor-enable { min-height: 44px; }
+.service-monitor-enable { display: inline-flex; align-items: center; gap: .5rem; }
 
 @media (max-width: 800px) {
     .settings-container { grid-template-columns: minmax(0, 1fr); }
     .settings-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+    .service-monitor-fields { grid-template-columns: minmax(0, 1fr); gap: .35rem; }
 }
 </style>
 {% endblock %}
@@ -200,6 +207,7 @@
             <h2>Service checks</h2>
             <form id="services-settings-form">
                 <fieldset id="services-fields" disabled>
+                    <h3 class="h5">Built-in checks</h3>
                     <div class="form-group">
                         <label for="service-dns-name" class="form-label">DNS name</label>
                         <input type="text" class="form-control" id="service-dns-name" maxlength="253" required
@@ -212,8 +220,39 @@
                                placeholder="http://192.168.1.10/" aria-describedby="service-http-help">
                         <p id="service-http-help" class="form-text">Use a web endpoint with an IPv4 address on the monitored LAN. Leave blank to disable this check.</p>
                     </div>
+                    <h3 class="h5 mt-4">Named checks</h3>
+                    <p id="service-monitor-help" class="form-text">Use a DNS hostname or an HTTP(S) URL with an IPv4 address on the monitored LAN.</p>
+                    <div id="service-monitor-rows"></div>
+                    <button class="btn-modern" type="button" id="service-monitor-add" aria-describedby="service-monitor-help">Add check</button>
+                    <p class="form-text" id="service-monitor-limit" role="status" hidden></p>
                 </fieldset>
             </form>
+            <template id="service-monitor-template">
+                <div class="service-monitor-row" role="group">
+                    <div class="service-monitor-fields">
+                        <label class="form-label">Name
+                            <input class="form-control" data-monitor-field="name" maxlength="80" required>
+                        </label>
+                        <label class="form-label">Type
+                            <select class="form-select" data-monitor-field="kind">
+                                <option value="http">LAN web</option>
+                                <option value="dns">DNS lookup</option>
+                            </select>
+                        </label>
+                        <div>
+                            <label class="form-label" data-monitor-target-label>LAN web URL</label>
+                            <input class="form-control" type="url" data-monitor-field="target" required aria-describedby="service-monitor-help">
+                        </div>
+                    </div>
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                        <label class="service-monitor-enable">
+                            <input class="form-check-input m-0" type="checkbox" data-monitor-field="enabled">
+                            Enabled
+                        </label>
+                        <button class="btn-modern" type="button" data-monitor-remove>Remove</button>
+                    </div>
+                </div>
+            </template>
             <p id="services-status" class="settings-status mt-3" role="status">Loading saved settings…</p>
             <div class="settings-actions">
                 <button type="button" class="btn-modern" id="services-discard" onclick="discardSettings('services')" disabled>Discard changes</button>
@@ -461,6 +500,8 @@ const settingsFields = {
 };
 const savedSettings = {};
 let historyLoaded = false;
+let serviceMonitorSequence = 0;
+let serviceMonitorLimit = 6;
 
 document.addEventListener('DOMContentLoaded', () => {
     for (const section of Object.keys(settingsFields)) {
@@ -474,6 +515,12 @@ document.addEventListener('DOMContentLoaded', () => {
             saveSettings(section);
         });
     }
+    val('service-monitor-add').addEventListener('click', () => {
+        const row = addServiceMonitor({kind: 'http', enabled: true});
+        updateServiceMonitorActions();
+        showSettingsState('services');
+        row.querySelector('[data-monitor-field="name"]').focus();
+    });
     setupSettingsNavigation();
     loadCurrentSettings();
 });
@@ -519,9 +566,80 @@ function feedback(id, message, state = '') {
     element.dataset.state = state;
 }
 
+function serviceMonitorRows() {
+    return Array.from(val('service-monitor-rows').children);
+}
+
+function readServiceMonitors() {
+    return serviceMonitorRows().map(row => ({
+        ...(row.dataset.monitorId ? {id: row.dataset.monitorId} : {}),
+        kind: row.querySelector('[data-monitor-field="kind"]').value,
+        name: row.querySelector('[data-monitor-field="name"]').value.trim(),
+        target: row.querySelector('[data-monitor-field="target"]').value.trim(),
+        enabled: row.querySelector('[data-monitor-field="enabled"]').checked,
+    }));
+}
+
+function updateServiceMonitorActions() {
+    const rows = serviceMonitorRows();
+    rows.forEach((row, index) => {
+        row.setAttribute('aria-label', `Named check ${index + 1}`);
+        row.querySelector('[data-monitor-remove]').setAttribute('aria-label', `Remove check ${index + 1}`);
+    });
+    val('service-monitor-add').disabled = rows.length >= serviceMonitorLimit;
+    val('service-monitor-limit').hidden = rows.length < serviceMonitorLimit;
+    val('service-monitor-limit').textContent = `Limit of ${serviceMonitorLimit} named checks reached.`;
+}
+
+function addServiceMonitor(monitor) {
+    const row = val('service-monitor-template').content.firstElementChild.cloneNode(true);
+    if (monitor.id) row.dataset.monitorId = monitor.id;
+    const sequence = ++serviceMonitorSequence;
+    for (const field of row.querySelectorAll('[data-monitor-field]')) {
+        const name = field.dataset.monitorField;
+        field.id = `service-monitor-${sequence}-${name}`;
+        if (field.type === 'checkbox') field.checked = monitor[name] === true;
+        else field.value = monitor[name] ?? '';
+    }
+    const kind = row.querySelector('[data-monitor-field="kind"]');
+    const target = row.querySelector('[data-monitor-field="target"]');
+    const label = row.querySelector('[data-monitor-target-label]');
+    label.htmlFor = target.id;
+    function applyKind() {
+        const dns = kind.value === 'dns';
+        label.textContent = dns ? 'DNS hostname' : 'LAN web URL';
+        target.type = dns ? 'text' : 'url';
+        target.maxLength = dns ? 253 : 2048;
+        target.placeholder = dns ? 'example.com' : 'http://192.168.1.10/';
+    }
+    applyKind();
+    kind.addEventListener('input', applyKind);
+    row.querySelector('[data-monitor-remove]').addEventListener('click', () => {
+        clearFieldError('services');
+        const next = row.nextElementSibling || row.previousElementSibling;
+        row.remove();
+        updateServiceMonitorActions();
+        showSettingsState('services');
+        (next?.querySelector('[data-monitor-remove]') || val('service-monitor-add')).focus();
+    });
+    val('service-monitor-rows').append(row);
+    return row;
+}
+
+function restoreServiceMonitors(monitors) {
+    val('service-monitor-rows').replaceChildren();
+    monitors.forEach(addServiceMonitor);
+    updateServiceMonitorActions();
+}
+
+function hasServiceMonitorDraft() {
+    return JSON.stringify(readServiceMonitors()) !== JSON.stringify(savedSettings.services.monitors);
+}
+
 function hasDraft(section) {
     const saved = savedSettings[section];
-    return !!saved && Object.keys(settingsFields[section]).some(id => readField(id) !== saved[id]);
+    return !!saved && (Object.keys(settingsFields[section]).some(id => readField(id) !== saved[id]) ||
+        (section === 'services' && hasServiceMonitorDraft()));
 }
 
 function showSettingsState(section, message, state) {
@@ -553,13 +671,18 @@ function showFieldError(section, id, message) {
 }
 
 function loadSection(section, values) {
+    clearFieldError(section);
     savedSettings[section] = {};
     for (const [id, key] of Object.entries(settingsFields[section])) {
         writeField(id, values[key]);
         savedSettings[section][id] = readField(id);
     }
+    if (section === 'services') {
+        serviceMonitorLimit = values.max_named_monitors ?? serviceMonitorLimit;
+        restoreServiceMonitors((values.monitors || []).filter(monitor => !monitor.legacy));
+        savedSettings.services.monitors = readServiceMonitors();
+    }
     val(section + '-fields').disabled = false;
-    clearFieldError(section);
     showSettingsState(section);
 }
 
@@ -591,8 +714,9 @@ function loadCurrentSettings() {
 }
 
 function discardSettings(section) {
-    for (const [id, value] of Object.entries(savedSettings[section])) writeField(id, value);
     clearFieldError(section);
+    for (const id of Object.keys(settingsFields[section])) writeField(id, savedSettings[section][id]);
+    if (section === 'services') restoreServiceMonitors(savedSettings.services.monitors);
     showSettingsState(section, 'Saved values restored.', 'saved');
 }
 
@@ -631,6 +755,7 @@ async function saveSettings(section) {
         const value = readField(id);
         if (value !== savedSettings[section][id]) body[key] = typeof value === 'string' ? value.trim() : value;
     }
+    if (section === 'services' && hasServiceMonitorDraft()) body.monitors = readServiceMonitors();
     if (section === 'interface' && !body.dashboard_title) body.dashboard_title = 'Home Network Monitor';
     if ('smtp_port' in body && !body.smtp_port) body.smtp_port = '587';
     if ('smtp_password' in body && !body.smtp_password) {
@@ -675,7 +800,10 @@ async function saveSettings(section) {
     showSettingsState(section, message + saveError.message, 'error');
     const failedField = saveError.data?.field ?? saveError.data?.details?.field;
     const entry = Object.entries(settingsFields[section]).find(([, key]) => key === failedField);
-    if (entry) showFieldError(section, entry[0], saveError.message);
+    const monitorField = section === 'services' && /^monitors\.(\d+)\.(name|kind|target|enabled)$/.exec(failedField);
+    const dynamic = monitorField && serviceMonitorRows()[Number(monitorField[1])]
+        ?.querySelector(`[data-monitor-field="${monitorField[2]}"]`);
+    if (entry || dynamic) showFieldError(section, entry?.[0] || dynamic.id, saveError.message);
 }
 
 async function testChannel(channel) {

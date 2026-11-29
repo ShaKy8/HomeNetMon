@@ -46,6 +46,7 @@
     margin: .75rem 0;
 }
 .trends-signals div { border-left: 2px solid var(--line); padding-left: .65rem; }
+#trends-gateway-fields[hidden] { display: none; }
 .trends-signals dt { color: var(--muted-ink); font-weight: 500; }
 .trends-signals dd { font-size: 1.25rem; font-weight: 650; margin: 0; }
 .trends-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
@@ -77,7 +78,7 @@
 </div>
 
 <div class="trends-tabs" id="analytics-tabs" role="tablist" aria-label="Trend views">
-    {% for id, label in [('overview', 'Health'), ('performance', 'Performance'), ('devices', 'Devices'), ('bandwidth', 'Host bandwidth')] %}
+    {% for id, label in [('overview', 'Health'), ('performance', 'Performance'), ('devices', 'Devices'), ('bandwidth', 'Host bandwidth'), ('incidents', 'Incidents')] %}
         <button class="trends-button{% if loop.first %} active{% endif %}" id="{{ id }}-tab" type="button"
                 data-bs-toggle="tab" data-bs-target="#{{ id }}-panel" aria-controls="{{ id }}-panel"
                 role="tab" aria-selected="{{ 'true' if loop.first else 'false' }}">{{ label }}</button>
@@ -161,6 +162,19 @@
     </section>
 
     <section class="tab-pane" id="bandwidth-panel" role="tabpanel" aria-labelledby="bandwidth-tab" tabindex="0">
+        <div class="trends-panel" aria-labelledby="trends-gateway-title">
+            <h2 id="trends-gateway-title">Gateway</h2>
+            <p id="trends-gateway-observed" class="trends-muted"></p>
+            <p id="trends-gateway-reported" class="trends-muted mb-0"></p>
+            <dl class="trends-signals" id="trends-gateway-fields" hidden>
+                <div><dt>Physical WAN link</dt><dd id="trends-gateway-link">—</dd></div>
+                <div><dt>Maximum downstream link rate</dt><dd id="trends-gateway-max-down">—</dd></div>
+                <div><dt>Maximum upstream link rate</dt><dd id="trends-gateway-max-up">—</dd></div>
+                <div><dt>Raw WAN receive counter</dt><dd id="trends-gateway-rx">—</dd></div>
+                <div><dt>Raw WAN send counter</dt><dd id="trends-gateway-tx">—</dd></div>
+            </dl>
+            <p id="trends-gateway-counter-note" class="trends-muted small mb-0" hidden>Gateway byte counters are aggregate 32-bit values and can wrap or reset.</p>
+        </div>
         <div class="trends-panel">
             <h2>Host interface throughput</h2>
             <p id="trends-bandwidth-note" class="trends-muted"></p>
@@ -183,6 +197,30 @@
             <div class="table-responsive"><table class="table table-sm">
                 <thead><tr><th scope="col">Interface</th><th scope="col">Received</th><th scope="col">Sent</th><th scope="col">Samples</th></tr></thead>
                 <tbody id="trends-interface-rows"></tbody>
+            </table></div>
+        </div>
+    </section>
+    <section class="tab-pane" id="incidents-panel" role="tabpanel" aria-labelledby="incidents-tab" tabindex="0">
+        <div class="trends-panel">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                <div>
+                    <h2>Connection evidence</h2>
+                    <p id="incident-window" class="trends-muted"></p>
+                </div>
+                <a id="incident-export" class="trends-button d-inline-flex align-items-center text-decoration-none">Download probe CSV</a>
+            </div>
+            <div class="table-responsive"><table class="table table-sm">
+                <thead><tr><th scope="col">Probe</th><th scope="col">Checks</th><th scope="col">Missed</th><th scope="col">Miss rate</th><th scope="col">Average response</th><th scope="col">Slowest response</th></tr></thead>
+                <tbody id="incident-probes"></tbody>
+            </table></div>
+            <p class="trends-muted mb-0">Ping results measure reachability from HomeNetMon. A missed reply can come from the target or anywhere along its path.</p>
+        </div>
+        <div class="trends-panel">
+            <h2>Incident timeline</h2>
+            <p id="incident-count" class="trends-muted"></p>
+            <div class="table-responsive"><table class="table table-sm">
+                <thead><tr><th scope="col">Probe</th><th scope="col">Missed</th><th scope="col">First miss</th><th scope="col">Last miss</th><th scope="col">Next reply</th><th scope="col">Other evidence</th></tr></thead>
+                <tbody id="incident-rows"></tbody>
             </table></div>
         </div>
     </section>
@@ -347,7 +385,65 @@ document.addEventListener('DOMContentLoaded', function() {
                 row.type, number(row.count), number(row.avg_uptime, '%'),
             ]), 3, 'No monitored devices.');
         },
-        bandwidth([summary, data, ranking]) {
+        incidents(report) {
+            const labels = {gateway: 'Gateway ping', external: 'External ping', dns: 'DNS', http: 'Web service'};
+            const time = value => value ? new Date(value).toLocaleString(undefined, {
+                dateStyle: 'medium', timeStyle: 'medium',
+            }) : '—';
+            const capped = Number(range.value) > 720 ? ' · Limited to 30 days' : '';
+            text('incident-window', `${time(report.since)} – ${time(report.through)}${capped} · Local time · CSV uses UTC`);
+            document.getElementById('incident-export').href = `/api/monitoring/incidents.csv?${new URLSearchParams({
+                hours: Math.min(Number(range.value), 720), through: report.through,
+            })}`;
+            table('incident-probes', Object.keys(labels).map(kind => {
+                const row = report.probes[kind];
+                return row && [labels[kind], number(row.samples), number(row.misses), number(row.loss_pct, '%'),
+                    number(row.avg_response_ms, ' ms'), number(row.peak_response_ms, ' ms')];
+            }).filter(Boolean), 6);
+            const shown = report.incidents.length;
+            text('incident-count', !shown ? 'No failed probes recorded in this window.' :
+                `${shown < report.incident_count ? `${shown} most recent of ` : ''}${report.incident_count} failure ${report.incident_count === 1 ? 'span' : 'spans'} · Gaps in samples split spans`);
+            table('incident-rows', report.incidents.map(row => [
+                `${labels[row.kind]} · ${row.name}`, number(row.misses), time(row.first), time(row.last), time(row.next_reply),
+                row.companion_checks ? `${row.kind === 'external' ? 'Gateway' : 'External target'} replied in ${row.companion_replies} of ${row.companion_checks} paired checks` :
+                    row.confirmed ? 'Confirmed service outage' : '—',
+            ]), 6, 'No incidents');
+        },
+        bandwidth([summary, data, ranking, gateway]) {
+            const observed = gateway?.observed;
+            const observedState = {reachable: 'Reachable', unreachable: 'Unreachable', stale: 'Check is stale', unknown: 'No gateway checks'};
+            const observation = observed ? [gateway.gateway, observedState[observed.state],
+                observed.checked_at ? `Checked ${timeLabel(observed.checked_at)} UTC` : '',
+                observed.checks ? `${observed.successful_checks} of ${observed.checks} checks replied` : '',
+                Number.isFinite(observed.avg_rtt_ms) ? `${number(observed.avg_rtt_ms, ' ms')} average reply` : '',
+            ].filter(Boolean).join(' · ') : 'Gateway observations are unavailable.';
+            text('trends-gateway-observed', observation);
+            const sample = gateway?.telemetry;
+            const reportedState = {
+                disabled: 'Read-only UPnP gateway telemetry is off.',
+                invalid_address: 'Gateway telemetry requires a private IPv4 address.',
+                awaiting_gateway: 'Waiting for the WAN monitor to identify the gateway.',
+                gateway_mismatch: 'The gateway differs from the address configured for telemetry.',
+                awaiting_sample: 'Waiting for the first UPnP gateway sample.',
+                unsupported: 'The gateway description did not advertise a compatible WAN telemetry service.',
+                unavailable: 'UPnP WAN telemetry is unavailable from this gateway.',
+                partial: 'Some router-reported values are unavailable.',
+                stale: 'The router-reported sample is stale.',
+            };
+            const showValues = ['ready', 'partial', 'stale'].includes(sample?.state) &&
+                ['physical_link', 'max_downstream_bps', 'max_upstream_bps', 'rx_bytes', 'tx_bytes'].some(field => sample[field] != null);
+            const report = [reportedState[sample?.state], showValues && sample.source,
+                showValues && sample.checked_at ? `Sampled ${timeLabel(sample.checked_at)} UTC` : '',
+            ].filter(Boolean).join(' · ');
+            text('trends-gateway-reported', report || 'Router-reported WAN data is unavailable.');
+            document.getElementById('trends-gateway-fields').hidden = !showValues;
+            document.getElementById('trends-gateway-counter-note').hidden = !showValues;
+            text('trends-gateway-link', sample?.physical_link || '—');
+            const linkRate = value => Number.isFinite(value) ? number(value / 1_000_000, ' Mbps') : '—';
+            text('trends-gateway-max-down', linkRate(sample?.max_downstream_bps));
+            text('trends-gateway-max-up', linkRate(sample?.max_upstream_bps));
+            text('trends-gateway-rx', number(sample?.rx_bytes, ' bytes'));
+            text('trends-gateway-tx', number(sample?.tx_bytes, ' bytes'));
             const measured = summary.statistics.total_measurements > 0;
             const actual = summary.period_hours;
             const period = actual < 48 ? `${actual} hours` : `${actual / 24} days`;
@@ -382,12 +478,14 @@ document.addEventListener('DOMContentLoaded', function() {
             get('analytics/network-trends', hours), get('analytics/usage-patterns', hours),
         ]),
         devices: hours => get('analytics/device-insights', hours),
+        incidents: hours => get('monitoring/incidents', Math.min(hours, 720)),
         bandwidth: hours => {
             const windowHours = Math.min(hours, 168);
             return Promise.all([
                 get('monitoring/bandwidth/summary', windowHours),
                 get('monitoring/bandwidth/timeline', windowHours, {interval: 'hour'}),
                 get('monitoring/bandwidth/devices', windowHours, {limit: 10}),
+                get('analytics/gateway-telemetry', windowHours).catch(() => null),
             ]);
         },
     };

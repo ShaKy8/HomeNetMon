@@ -9,6 +9,7 @@ REMOVED_PREFIXES = ('/api/escalation', '/api/automation', '/api/anomaly', '/api/
 
 ALLOWED = {
     '/api/analytics/device-insights',
+    '/api/analytics/gateway-telemetry',
     '/api/analytics/network-health-score',
     '/api/analytics/network-trends',
     '/api/analytics/topology/visualization',
@@ -57,6 +58,8 @@ ALLOWED = {
     '/api/monitoring/bandwidth/summary',
     '/api/monitoring/bandwidth/timeline',
     '/api/monitoring/data',
+    '/api/monitoring/incidents',
+    '/api/monitoring/incidents.csv',
     '/api/monitoring/overview',
     '/api/monitoring/service-checks',
     '/api/monitoring/summary',

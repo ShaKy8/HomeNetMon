@@ -1,8 +1,8 @@
 import logging
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, current_app, request, jsonify
 from datetime import datetime, timedelta
 from sqlalchemy import func, and_, or_
-from models import db, Device, MonitoringData, Alert
+from models import db, Device, MonitoringData, Alert, WanCheck
 from collections import defaultdict
 import statistics
 from api.rate_limited_endpoints import create_endpoint_limiter
@@ -22,6 +22,34 @@ def _window_hours(default: int, max_days: int = 90) -> int:
         return min(days, max_days) * 24
     hours = request.args.get('hours', default=default, type=int)
     return max(1, min(hours, max_days * 24))
+
+
+@analytics_bp.route('/gateway-telemetry', methods=['GET'])
+@create_endpoint_limiter('relaxed')
+def get_gateway_telemetry():
+    """Saved gateway reachability and the latest optional read-only UPnP IGD sample."""
+    hours = _window_hours(default=24, max_days=7)
+    now = datetime.utcnow()
+    latest = WanCheck.query.order_by(WanCheck.timestamp.desc(), WanCheck.id.desc()).first()
+    gateway = latest.gateway_ip if latest else None
+    observed = {
+        'state': 'unknown', 'checked_at': None, 'rtt_ms': None, 'avg_rtt_ms': None,
+        'successful_checks': 0, 'checks': 0, 'hours': hours,
+    }
+    if gateway:
+        checks, successful, average = db.session.query(
+            func.count(WanCheck.id), func.count().filter(WanCheck.gateway_up.is_(True)),
+            func.avg(WanCheck.gateway_rtt_ms).filter(WanCheck.gateway_up.is_(True)),
+        ).filter(WanCheck.gateway_ip == gateway, WanCheck.timestamp >= now - timedelta(hours=hours)).one()
+        interval = current_app.wan_monitor.interval()
+        stale = now - latest.timestamp > timedelta(seconds=3 * interval)
+        observed.update(state='stale' if stale else 'reachable' if latest.gateway_up else 'unreachable',
+                        checked_at=latest.timestamp.isoformat() + 'Z', rtt_ms=latest.gateway_rtt_ms,
+                        avg_rtt_ms=round(average, 1) if average is not None else None,
+                        successful_checks=successful, checks=checks)
+    bandwidth = current_app.bandwidth_monitor
+    telemetry = bandwidth.gateway_telemetry.snapshot(gateway, interval=bandwidth.gateway_telemetry_interval)
+    return jsonify({'gateway': gateway, 'observed': observed, 'telemetry': telemetry})
 
 
 
