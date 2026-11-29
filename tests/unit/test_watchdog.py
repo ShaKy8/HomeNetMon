@@ -165,6 +165,14 @@ class TestOutageLifecycle:
         assert 'answers on 127.0.0.1 but not on 192.168.1.42:5000' in world.pushes[0]['message']
         assert 'bind address' in world.pushes[0]['message']
 
+    @pytest.mark.parametrize(('status', 'head'), [(403, 'DOWN'), (503, 'DEGRADED')])
+    def test_unhealthy_lan_response_is_reported_when_loopback_is_healthy(self, world, status, head):
+        world.lan = {'status': status, 'body': {}, 'error': f'HTTP {status}'}
+        for m in range(3):
+            world.run(m)
+        assert world.pushes[0]['title'] == f'HomeNetMon watchdog: {head}'
+        assert f'192.168.1.42:5000 answered HTTP {status}' in world.pushes[0]['message']
+
     def test_http_500_is_down(self, world):
         world.local = {'status': 500, 'body': None, 'error': 'HTTP 500'}
         for m in range(3):

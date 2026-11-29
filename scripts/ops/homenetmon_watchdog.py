@@ -190,21 +190,25 @@ def evaluate(settings: dict, http=probe, get_lan_ip=lan_ip) -> tuple[str, str]:
     It does not catch a firewall, because traffic to our own LAN address travels over lo."""
     port = settings['port']
     path = '/api/system/health'
-    local = http(f'http://127.0.0.1:{port}{path}')
-    status = local['status']
+    address = f'127.0.0.1:{port}'
+    result = http(f'http://{address}{path}')
+    lan_address = get_lan_ip() if result['status'] == 200 else None
+    if lan_address:
+        address = f'{lan_address}:{port}'
+        result = http(f'http://{address}{path}')
+        if result['status'] is None:
+            return DOWN, f'answers on 127.0.0.1 but not on {address} ({result["error"]}); check the bind address (HOST)'
+
+    status = result['status']
     if status == 200:
-        ip = get_lan_ip()
-        if ip:
-            lan = http(f'http://{ip}:{port}{path}')
-            if lan['status'] is None:
-                return DOWN, f'answers on 127.0.0.1 but not on {ip}:{port} ({lan["error"]}); check the bind address (HOST)'
         return OK, ''
     if status == 503:
-        stale = (local['body'] or {}).get('stale_threads') or []
-        return DEGRADED, ('background threads are stale: ' + ', '.join(map(str, stale))) if stale else 'health check reports degraded'
+        stale = (result['body'] or {}).get('stale_threads') or []
+        detail = 'background threads are stale: ' + ', '.join(map(str, stale)) if stale else 'health check reports degraded'
+        return DEGRADED, f'{address} answered HTTP 503: {detail}' if lan_address else detail
     if status is None:
-        return DOWN, f'no answer on 127.0.0.1:{port} ({local["error"]})'
-    return DOWN, f'127.0.0.1:{port} answered HTTP {status}'
+        return DOWN, f'no answer on {address} ({result["error"]})'
+    return DOWN, f'{address} answered HTTP {status}'
 
 
 # ---- diagnostics ----------------------------------------------------------------------------
