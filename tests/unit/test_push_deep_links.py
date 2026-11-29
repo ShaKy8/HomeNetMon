@@ -31,11 +31,15 @@ class TestDeepLinks:
         manager = AlertManager(app=app)
         base = Config.BASE_URL.rstrip('/')
         with app.app_context():
-            assert manager._click_url(_alert(device, 'device_down')) == f'{base}/device/{device.id}'
-            assert manager._click_url(_alert(device, 'security_new_service')) == f'{base}/security'
-            assert manager._click_url(_alert(device, 'wan_down', 'critical')) == f'{base}/alerts'
-            assert manager._click_url(_alert(device, 'gateway_down', 'critical')) == f'{base}/alerts'
-            assert manager._click_url(_alert(device, 'high_latency')) == f'{base}/device/{device.id}'
+            for alert_type, fallback in [
+                ('device_down', f'&device_id={device.id}'),
+                ('security_new_service', '&alert_type_prefix=security_'),
+                ('wan_down', ''),
+                ('gateway_down', ''),
+                ('high_latency', f'&device_id={device.id}'),
+            ]:
+                alert = _alert(device, alert_type)
+                assert manager._click_url(alert) == f'{base}/alerts?alert_id={alert.id}{fallback}'
 
     def test_push_sends_click_header_and_logs_ids(self, app, db_session):
         device = DeviceFactory.create(custom_name='Office PC')
@@ -46,7 +50,7 @@ class TestDeepLinks:
             with _configured(), patch('services.push_notifications.requests.post', return_value=response) as post:
                 assert manager.send_push_notification(alert) is True
             headers = post.call_args.kwargs['headers']
-            assert headers['Click'].endswith(f'/device/{device.id}')
+            assert headers['Click'].endswith(f'/alerts?alert_id={alert.id}&device_id={device.id}')
             assert headers['Title'].encode('latin-1').decode('utf-8').startswith('🔴 Device Offline: Office PC')   # ntfy wants latin-1 header bytes
             assert headers['Priority'] == 'high'
             row = NotificationHistory.query.filter_by(alert_id=alert.id).one()

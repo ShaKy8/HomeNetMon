@@ -82,6 +82,8 @@ class TestDevices:
 
     @pytest.mark.parametrize('fail_second_device', [False, True])
     def test_manual_scan_events_and_transaction(self, app, client, db_session, monkeypatch, fail_second_device):
+        from services.query_cache import invalidate_device_cache
+
         scanner = app._scanner
         scanning = Event()
         finish_scan = Event()
@@ -91,6 +93,9 @@ class TestDevices:
         existing = Device(ip_address=old_ip, mac_address=mac, hostname='known', vendor='test', device_type='computer')
         db_session.add(existing)
         db_session.commit()
+        invalidate_device_cache()
+        cached = client.get('/api/devices').get_json()['devices']
+        assert any(d['ip_address'] == old_ip for d in cached)
         notifications = []
 
         def fake_sweep(network_range):
@@ -113,9 +118,23 @@ class TestDevices:
         try:
             response = client.post('/api/devices/scan-now', json={}, headers=_hdr(client))
             assert response.status_code == 200
+            accepted = response.get_json()
+            scan_id = accepted['scan_id']
+            assert accepted['scan']['scan_id'] == scan_id
             assert scanning.wait(5)
-            assert client.get('/api/devices/scan-status').get_json()['scan_in_progress'] is True
-            assert client.post('/api/devices/scan-now', json={}, headers=_hdr(client)).status_code == 409
+            running = client.get('/api/devices/scan-status').get_json()
+            assert running['scan_in_progress'] is True
+            assert running['scan']['scan_id'] == scan_id
+            assert running['scan']['source'] == 'manual'
+            assert running['scan']['status'] == 'running'
+            assert running['scan']['phase'] == 'sweep'
+            assert running['scan']['devices_processed'] is None
+            assert running['scan']['started_at'].endswith('Z')
+            assert running['scan']['updated_at'].endswith('Z')
+            assert running['scan']['finished_at'] is None
+            busy = client.post('/api/devices/scan-now', json={}, headers=_hdr(client))
+            assert busy.status_code == 409
+            assert busy.get_json()['scan']['scan_id'] == scan_id
             assert scanner.scan_network() is False
         finally:
             finish_scan.set()
@@ -124,22 +143,36 @@ class TestDevices:
             received = socket.get_received()
             socket.disconnect()
 
-        assert client.get('/api/devices/scan-status').get_json()['scan_in_progress'] is False
-        assert any(e['name'] == 'scan_started' for e in received)
+        final = client.get('/api/devices/scan-status').get_json()
+        assert final['scan_in_progress'] is False
+        assert final['scan']['scan_id'] == scan_id
+        assert final['scan']['phase'] == 'done'
+        assert final['scan']['finished_at'].endswith('Z')
+        assert client.get('/api/devices/scan-status').get_json()['scan'] == final['scan']
+        started = [e['args'][0] for e in received if e['name'] == 'scan_started']
+        assert [e['scan']['scan_id'] for e in started] == [scan_id]
         completed = [e['args'][0] for e in received if e['name'] == 'scan_completed']
-        errors = [e for e in received if e['name'] == 'scan_error']
+        errors = [e['args'][0] for e in received if e['name'] == 'scan_error']
         db_session.expire_all()
         if fail_second_device:
             assert len(errors) == 1 and not completed and not notifications
+            assert final['scan']['status'] == 'failed'
+            assert errors[0]['scan'] == final['scan']
             assert existing.ip_address == old_ip
             assert DeviceIpHistory.query.count() == 0
             assert not Device.query.filter_by(ip_address=second_ip).first()
         else:
             assert not errors and len(completed) == 1
+            assert final['scan']['status'] == 'completed'
+            assert final['scan']['devices_found'] == final['scan']['devices_processed'] == 2
+            assert final['scan']['new_devices'] == 1
+            assert completed[0]['scan'] == final['scan']
             assert completed[0]['devices_found'] == 2 and notifications == [2]
             assert existing.ip_address == new_ip
             assert DeviceIpHistory.query.one().old_ip_address == old_ip
             assert Device.query.filter_by(ip_address=second_ip).one().hostname == 'new'
+            fresh = client.get('/api/devices').get_json()['devices']
+            assert {new_ip, second_ip} <= {d['ip_address'] for d in fresh}
 
 
 class TestMonitoring:

@@ -16,11 +16,11 @@ def fleet(db_session):
     Configuration.set_value('network_range', '192.168.1.0/24')
     now = datetime.utcnow()
     rows = [
-        Device(ip_address='192.168.1.10', mac_address='00:aa:00:00:00:10', hostname='up', is_monitored=True,
+        Device(ip_address='192.168.1.10', mac_address='00:aa:00:00:00:10', hostname='up', device_type='server', is_monitored=True,
                last_seen=now - timedelta(seconds=30)),
-        Device(ip_address='192.168.1.11', mac_address='00:aa:00:00:00:11', hostname='down', is_monitored=True,
+        Device(ip_address='192.168.1.11', mac_address='00:aa:00:00:00:11', hostname='down', device_type='server', is_monitored=True,
                last_seen=now - timedelta(seconds=DEVICE_DOWN_AFTER_SECONDS + 60)),
-        Device(ip_address='172.19.0.2', mac_address='00:aa:00:00:00:12', hostname='docker', is_monitored=True,
+        Device(ip_address='172.19.0.2', mac_address='00:aa:00:00:00:12', hostname='docker', device_type='server', is_monitored=True,
                last_seen=now),
         Device(ip_address=None, mac_address='00:aa:00:00:00:13', hostname='no-ip', is_monitored=True, last_seen=now),
         Device(ip_address='192.168.1.14', mac_address='00:aa:00:00:00:14', hostname='archived', is_monitored=False,
@@ -68,6 +68,9 @@ def test_summary_endpoint_and_health_score_agree(client, app, fleet):
     assert summary['devices_up'] == 1 and summary['devices_down'] == 1
     assert summary['total_devices'] == 5
     assert summary['active_alerts'] == 2
+    assert summary['critical_devices'] == 2 and summary['critical_devices_up'] == 1
+    assert [(row['id'], row['name']) for row in summary['critical_attention']] == [(fleet[1].id, 'down')]
+    assert summary['critical_attention'][0]['last_seen'].endswith('Z')
     assert summary['network_uptime'] == '50.0%'
     assert health['metrics']['total_devices'] == summary['monitored_devices']
     assert health['metrics']['devices_up'] == summary['devices_up']

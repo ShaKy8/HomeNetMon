@@ -226,6 +226,30 @@
 :where([data-bs-theme="light"]) .table-dark td {
     border-color: rgba(0, 0, 0, 0.1);
 }
+.device-workspace {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: .75rem;
+    padding: 1rem;
+}
+#device-identity, .device-events time { color: var(--muted-ink); }
+.device-events { list-style: none; margin: 0; padding: 0; }
+.device-events li {
+    border-top: 1px solid var(--line);
+    padding: .5rem 0;
+    display: flex;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: .25rem .75rem;
+}
+.device-events li > div { display: grid; gap: .15rem; min-width: 0; overflow-wrap: anywhere; }
+.device-events a { color: var(--focus); }
+.device-facts {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 1fr));
+    gap: .5rem .75rem; margin: .75rem 0 0; overflow-wrap: anywhere;
+}
+.device-facts dd { margin: 0; color: var(--muted-ink); }
+.device-actions { flex-wrap: wrap; }
 </style>
 {% endblock %}
 
@@ -234,7 +258,8 @@
 <div class="device-header">
     <nav aria-label="breadcrumb">
         <ol class="breadcrumb">
-            <li class="breadcrumb-item"><a href="{{ url_for('dashboard') }}">Dashboard</a></li>
+            <li class="breadcrumb-item"><a href="{{ url_for('devices') }}">Devices</a></li>
+            <li class="breadcrumb-item hidden" id="device-alert-return"><a href="{{ url_for('alerts') }}">Back to alerts</a></li>
             <li class="breadcrumb-item active">Device Details</li>
         </ol>
     </nav>
@@ -244,8 +269,9 @@
             <h1 id="device-title" class="mb-2"><i class="bi bi-router"></i> Loading...</h1>
             <div id="device-status" class="status-indicator">
                 <span class="status-dot"></span>
-                <span>Checking status...</span>
+                <span>Checking status…</span>
             </div>
+            <p id="device-identity" class="mt-2 mb-0"></p>
         </div>
 
         <div class="device-actions">
@@ -264,17 +290,27 @@
             <button class="btn-modern btn-secondary" id="edit-device-btn" data-bs-toggle="modal" data-bs-target="#editDeviceModal">
                 <i class="bi bi-pencil"></i> Edit
             </button>
-            <button class="btn-modern btn-danger" id="delete-device-btn">
-                <i class="bi bi-trash"></i> Delete
-            </button>
+            <div class="dropdown">
+                <button class="btn-modern dropdown-toggle" type="button" data-bs-toggle="dropdown">More</button>
+                <ul class="dropdown-menu">
+                    <li><button class="dropdown-item text-danger" type="button" id="delete-device-btn">Delete device</button></li>
+                </ul>
+            </div>
         </div>
     </div>
 </div>
 
-<!-- Device Info Grid -->
-<div class="device-info-grid" id="device-info">
-    <!-- Info cards will be loaded here -->
-</div>
+<section class="device-workspace mb-4" aria-labelledby="device-activity-title">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <h2 class="h5 mb-0" id="device-activity-title">Recent activity</h2>
+        <a href="{{ url_for('alerts', device_id=device_id, status='all') }}">All alerts for this device</a>
+    </div>
+    <div id="device-alerts"><p class="text-muted mb-0">Loading device activity…</p></div>
+</section>
+<section class="device-workspace mb-4" id="device-diagnostic-result" role="status" hidden>
+    <h2 class="h5 mb-1" id="device-diagnostic-title"></h2>
+    <p class="mb-0" id="device-diagnostic-message"></p>
+</section>
 
 <!-- Charts Row -->
 <div class="row">
@@ -290,7 +326,8 @@
                 </div>
             </div>
             <div class="chart-body">
-                <canvas id="responseTimeChart" height="300"></canvas>
+                <p class="small text-muted mb-2" id="response-sample-summary">Loading ping samples…</p>
+                <canvas id="responseTimeChart" height="300" aria-label="Response time over the selected window"></canvas>
             </div>
         </div>
     </div>
@@ -298,10 +335,11 @@
     <div class="col-lg-4 mb-4">
         <div class="chart-card">
             <div class="chart-header">
-                <h3><i class="bi bi-pie-chart"></i> Uptime</h3>
+                <h3><i class="bi bi-pie-chart"></i> Availability · last 24 hours</h3>
             </div>
             <div class="chart-body">
-                <canvas id="uptimeChart" height="300"></canvas>
+                <p class="small text-muted mb-2" id="uptime-sample-summary">Loading availability…</p>
+                <canvas id="uptimeChart" height="300" aria-label="Availability over the last 24 hours"></canvas>
             </div>
         </div>
     </div>
@@ -314,12 +352,13 @@
             <div class="chart-header">
                 <h3><i class="bi bi-speedometer2"></i> Performance</h3>
                 <div class="time-period-buttons" id="perf-range">
-                    <button class="time-period-btn perf-range-btn" data-hours="24">24H</button>
-                    <button class="time-period-btn perf-range-btn active" data-hours="168">7D</button>
+                    <button class="time-period-btn perf-range-btn active" data-hours="24">24H</button>
+                    <button class="time-period-btn perf-range-btn" data-hours="168">7D</button>
                     <button class="time-period-btn perf-range-btn" data-hours="720">30D</button>
                 </div>
             </div>
             <div class="chart-body">
+                <p class="small text-muted" id="device-performance-window">Showing the last 24 hours</p>
                 <div class="row text-center mb-3" id="perf-tiles"><div class="col text-muted">Loading…</div></div>
                 <div class="chart-canvas-box">
                     <canvas id="performanceChart" height="220" aria-label="Health score and response time over time"></canvas>
@@ -345,17 +384,10 @@
     </div>
 
     <div class="col-lg-6 mb-4">
-        <div class="modern-card">
-            <div class="card-header">
-                <h3><i class="bi bi-exclamation-triangle"></i> Recent Alerts</h3>
-                <a href="/alerts" class="btn-modern btn-secondary">View All</a>
-            </div>
-            <div class="card-body">
-                <div id="device-alerts">
-                    <!-- Alerts will be loaded here -->
-                </div>
-            </div>
-        </div>
+        <details class="device-workspace">
+            <summary>Device information</summary>
+            <dl class="device-facts" id="device-info"></dl>
+        </details>
     </div>
 </div>
 
@@ -479,6 +511,13 @@ let responseTimeChart = null;
 let uptimeChart = null;
 
 document.addEventListener('DOMContentLoaded', function() {
+    const alertQuery = new URLSearchParams(window.location.search).get('from_alerts');
+    if (alertQuery !== null) {
+        const back = document.getElementById('device-alert-return');
+        back.querySelector('a').search = new URLSearchParams(alertQuery).toString();
+        back.classList.remove('hidden');
+    }
+
     // Get device ID from URL
     const urlParts = window.location.pathname.split('/');
     deviceId = urlParts[urlParts.length - 1];
@@ -488,7 +527,7 @@ document.addEventListener('DOMContentLoaded', function() {
         setupEventListeners();
         loadDeviceData();
         loadIpHistory();
-        loadPerformance(168);
+        loadPerformance(24);
 
         // Live updates for this device (device_status / alerts rooms), with a slow fallback poll
         subscribeToLiveUpdates();
@@ -588,20 +627,26 @@ function updateDeviceInfo(device) {
     const title = device.display_name || device.hostname || device.ip_address || `Device ${device.id}`;
     document.getElementById('device-title').innerHTML = `<i class="bi bi-router"></i> ${escapeHtml(title)}`;
     document.title = `${title} - HomeNetMon`;
+    document.getElementById('device-identity').textContent = [
+        device.ip_address, device.vendor, device.device_type,
+        device.last_seen ? `Last seen ${formatDate(device.last_seen)}` : 'Never seen',
+    ].filter(Boolean).join(' · ');
     const statusElement = document.getElementById('device-status');
-    const status = device.status || 'unknown';
-    const label = { up: 'Online', warning: 'Online (slow)', down: 'Offline', unknown: 'Unknown' }[status] || status;
+    const status = device.is_monitored ? device.status || 'unknown' : 'unknown';
+    const label = !device.is_monitored ? 'Not monitored' :
+        { up: 'Online', warning: 'Online (slow)', down: 'Offline', unknown: 'Unknown' }[status] || 'Unknown';
     statusElement.className = `status-indicator status-${status}`;
     statusElement.innerHTML = `<span class="status-dot status-${status}"></span><span>${escapeHtml(label)}</span>` +
-        (device.is_monitored ? '' : ' <span class="badge bg-secondary ms-2">not monitored</span>') +
         (device.is_monitored && device.alerts_on_down === false ? ' <span class="badge bg-secondary ms-2" title="No down alert for this device (change under Edit)">alerts off</span>' : '');
 }
 
 let ipHistorySummary = 'loading…';
+let deviceIpChanges = [];
 async function loadIpHistory() {
     try {
         const data = await apiRequest(`/api/devices/${deviceId}/ip-history`);
         const rows = data.ip_history || [];
+        deviceIpChanges = rows;
         if (!rows.length) { ipHistorySummary = 'none recorded'; }
         else {
             const last = rows[0];
@@ -611,11 +656,14 @@ async function loadIpHistory() {
     } catch (error) {
         ipHistorySummary = 'unavailable';
     }
-    if (currentDevice) updateDeviceInfoCards(currentDevice);
+    if (currentDevice) {
+        updateDeviceInfoCards(currentDevice);
+        updateAlerts(currentDevice);
+    }
 }
 
 let performanceChart = null;
-let perfHours = 168;
+let perfHours = 24;
 
 function perfTile(value, label, sub) {
     return `<div class="col-6 col-md-3"><div class="p-2"><div class="h4 mb-0">${escapeHtml(value)}</div>` +
@@ -624,13 +672,23 @@ function perfTile(value, label, sub) {
 
 async function loadPerformance(hours) {
     perfHours = hours || perfHours;
+    const requestedHours = perfHours;
+    document.getElementById('device-performance-window').textContent =
+        `Showing the last ${perfHours >= 168 ? `${perfHours / 24} days` : `${perfHours} hour${perfHours === 1 ? '' : 's'}`}`;
+    for (const button of document.querySelectorAll('.perf-range-btn')) {
+        button.classList.toggle('active', Number(button.dataset.hours) === perfHours);
+    }
     const tiles = document.getElementById('perf-tiles');
+    const canvas = document.getElementById('performanceChart');
+    tiles.textContent = 'Loading performance…';
+    canvas.hidden = true;
     try {
         const granularity = perfHours > 168 ? 'day' : 'hour';
         const [summary, timeline] = await Promise.all([
             apiRequest(`/api/performance/device/${deviceId}?hours=${perfHours}`),
             apiRequest(`/api/performance/device/${deviceId}/timeline?hours=${perfHours}&granularity=${granularity}`)
         ]);
+        if (requestedHours !== perfHours) return;
         const w = summary.window || {};
         const latest = summary.latest;
         const health = latest && latest.health_score != null ? `${Math.round(latest.health_score)}` : '—';
@@ -643,8 +701,8 @@ async function loadPerformance(hours) {
         // The buckets are whole hours or days: a year and seconds only made the rotated labels take half the box on a phone
         const labelFormat = granularity === 'day' ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', hour: 'numeric' };
         const labels = points.map(p => new Date(p.timestamp).toLocaleString([], labelFormat));
-        const canvas = document.getElementById('performanceChart');
-        if (typeof Chart === 'undefined' || !canvas) return;
+        if (typeof Chart === 'undefined') return;
+        canvas.hidden = false;
         const data = {
             labels,
             datasets: [
@@ -661,6 +719,7 @@ async function loadPerformance(hours) {
                           x: { ticks: { maxTicksLimit: 8, autoSkip: true } } } }
         });
     } catch (error) {
+        if (requestedHours !== perfHours) return;
         tiles.innerHTML = `<div class="col text-danger">Performance data unavailable: ${escapeHtml(error.message)}</div>`;
     }
 }
@@ -683,10 +742,7 @@ function updateDeviceInfoCards(device) {
         ['IP changes', ipHistorySummary],
     ];
     document.getElementById('device-info').innerHTML = cards.map(([label, value]) => `
-        <div class="info-card">
-            <h6>${escapeHtml(label)}</h6>
-            <div class="value">${escapeHtml(value)}</div>
-        </div>`).join('');
+        <div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join('');
 }
 
 function updateStatistics(device) {
@@ -713,21 +769,26 @@ function updateStatistics(device) {
 
 function updateAlerts(device) {
     const container = document.getElementById('device-alerts');
-    const alerts = device.alerts || [];
-    if (!alerts.length) {
-        container.innerHTML = '<p class="text-muted mb-0">No recent alerts</p>';
-        return;
-    }
-    container.innerHTML = alerts.map(a => `
-        <div class="d-flex justify-content-between align-items-start border-bottom border-secondary py-2">
-            <div>
-                <span class="badge ${a.resolved ? 'bg-secondary' : (a.severity === 'critical' ? 'bg-danger' : 'bg-warning text-dark')}">
-                    ${escapeHtml(a.resolved ? 'resolved' : (a.severity || 'warning'))}
-                </span>
-                <span class="ms-2">${escapeHtml(a.message || a.alert_type || '')}</span>
-            </div>
-            <small class="text-muted ms-3 text-nowrap">${escapeHtml(a.created_at ? formatDate(a.created_at) : '')}</small>
-        </div>`).join('');
+    const entries = [
+        ...(device.alerts || []).map(alert => ({
+            timestamp: alert.created_at,
+            label: alert.resolved ? 'Resolved alert' : 'Open alert',
+            detail: alert.message || alert.alert_type || 'Alert',
+            href: `/alerts?alert_id=${Number(alert.id)}&device_id=${Number(deviceId)}`,
+        })),
+        ...deviceIpChanges.map(change => ({
+            timestamp: change.change_detected_at || change.changed_at || change.timestamp,
+            label: 'IP address changed',
+            detail: `${change.old_ip_address || change.old_ip || 'Unassigned'} → ${change.new_ip_address || change.new_ip || 'Unassigned'}`,
+        })),
+    ];
+    entries.sort((a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0));
+    container.innerHTML = entries.length ? `<ul class="device-events">${entries.slice(0, 8).map(entry => `
+        <li><div><strong>${escapeHtml(entry.label)}</strong>
+            ${entry.href ? `<a href="${escapeHtml(entry.href)}">${escapeHtml(entry.detail)}</a>` :
+                `<span>${escapeHtml(entry.detail)}</span>`}</div>
+            <time datetime="${escapeHtml(entry.timestamp || '')}">${escapeHtml(entry.timestamp ? formatDate(entry.timestamp) : 'Time unavailable')}</time>
+        </li>`).join('')}</ul>` : '<p class="text-muted mb-0">No recent alerts or IP changes</p>';
 }
 
 function updateMonitoringData(device) {
@@ -753,7 +814,9 @@ function updateCharts(device) {
     if (uptimeChart) {
         const stats = (device.statistics && device.statistics['24h']) || {};
         const up = Number(stats.uptime_percentage ?? 0);
-        uptimeChart.data.datasets[0].data = [up, Math.max(0, 100 - up)];
+        uptimeChart.data.datasets[0].data = stats.total_checks ? [up, Math.max(0, 100 - up)] : [];
+        document.getElementById('uptime-sample-summary').textContent = stats.total_checks ?
+            `${stats.successful_checks} successful of ${stats.total_checks} checks · ${fmtPct(up)} availability` : 'No ping samples in this window';
         uptimeChart.update();
     }
 }
@@ -789,6 +852,7 @@ function setupEventListeners() {
             this.classList.add('active');
             selectedChartHours = parseInt(this.dataset.period, 10) || 24;
             loadChartData(selectedChartHours);
+            loadPerformance(selectedChartHours);
         });
     });
     const on = (id, handler) => { const el = document.getElementById(id); if (el) el.addEventListener('click', (e) => { e.preventDefault(); handler(); }); };
@@ -805,7 +869,10 @@ function setupEventListeners() {
         btn.addEventListener('click', function() {
             document.querySelectorAll('.perf-range-btn').forEach(b => b.classList.remove('active'));
             this.classList.add('active');
-            loadPerformance(parseInt(this.dataset.hours, 10));
+            const hours = Number(this.dataset.hours);
+            const responseRange = document.querySelector(`.time-period-btn[data-period="${hours}"]`);
+            if (responseRange) responseRange.click();
+            else loadPerformance(hours);
         });
     });
 }
@@ -817,7 +884,10 @@ async function loadChartData(period) {
     try {
         const data = await apiRequest(`/api/monitoring/data?device_id=${deviceId}&hours=${hours}&limit=500`);
         const rows = (data.data || data.monitoring_data || []).slice().sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
-        if (responseTimeChart && rows.length) {
+        if (selectedChartHours !== hours) return;
+        document.getElementById('response-sample-summary').textContent = rows.length ?
+            `${rows.filter(row => row.response_time != null).length} replies in ${rows.length} plotted samples` : 'No ping samples in this window';
+        if (responseTimeChart) {
             // Up to a day the time alone; 7 days needs the date, kept short
             const label = hours > 24
                 ? d => d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
@@ -831,14 +901,20 @@ async function loadChartData(period) {
     }
 }
 
+function showDiagnostic(title, message) {
+    document.getElementById('device-diagnostic-title').textContent = title;
+    document.getElementById('device-diagnostic-message').textContent = message;
+    document.getElementById('device-diagnostic-result').hidden = false;
+}
+
 async function pingDevice() {
     showGlobalLoading('Pinging device...');
     try {
         const data = await apiRequest(`/api/devices/${deviceId}/ping`, { method: 'POST', body: {} });
-        showSuccess(data.message || 'Ping requested');
+        showDiagnostic('Ping', data.message || 'Ping requested');
         setTimeout(loadDeviceData, 4000);
     } catch (error) {
-        showError(`Ping failed: ${error.message}`);
+        showDiagnostic('Ping failed', error.message);
     } finally {
         hideGlobalLoading();
     }
@@ -848,9 +924,9 @@ async function wakeDevice() {
     if (!currentDevice || !currentDevice.mac_address) { showError('No MAC address stored for this device'); return; }
     try {
         const data = await apiRequest('/api/device-control/wake-on-lan', { method: 'POST', body: { device_id: deviceId } });
-        showSuccess(data.message || 'Wake-on-LAN packet sent');
+        showDiagnostic('Wake on LAN', data.message || 'Wake-on-LAN packet sent');
     } catch (error) {
-        showError(`Wake-on-LAN failed: ${error.message}`);
+        showDiagnostic('Wake on LAN failed', error.message);
     }
 }
 
@@ -859,10 +935,10 @@ async function portScanDevice() {
     try {
         const data = await apiRequest('/api/device-control/port-scan', { method: 'POST', body: { device_id: deviceId } });
         const open = (data.open_ports || data.ports || []).filter(p => !p.state || p.state === 'open');
-        showToast(open.length ? `Open ports: ${open.map(p => p.port || p).join(', ')}` : 'No open ports found', 'info', 8000);
+        showDiagnostic('Port scan', open.length ? `Open ports: ${open.map(p => p.port || p).join(', ')}` : 'No open ports found');
         loadOpenPorts();
     } catch (error) {
-        showError(`Port scan failed: ${error.message}`);
+        showDiagnostic('Port scan failed', error.message);
     } finally {
         hideGlobalLoading();
     }
@@ -875,9 +951,9 @@ async function discoverDevice() {
         const info = data.device_info || {};
         const bits = [info.hostname && `hostname ${info.hostname}`, info.http_title && `HTTP "${info.http_title}"`,
                       info.https_title && `HTTPS "${info.https_title}"`].filter(Boolean);
-        showToast(bits.length ? bits.join('; ') : 'Nothing further discovered', 'info', 8000);
+        showDiagnostic('Discovered information', bits.length ? bits.join('; ') : 'Nothing further discovered');
     } catch (error) {
-        showError(`Discovery failed: ${error.message}`);
+        showDiagnostic('Discovery failed', error.message);
     } finally {
         hideGlobalLoading();
     }
@@ -888,9 +964,9 @@ async function tracerouteDevice() {
     try {
         const data = await apiRequest('/api/device-control/traceroute', { method: 'POST', body: { device_id: deviceId } });
         const hops = data.hops || [];
-        showToast(hops.length ? `${hops.length} hop(s): ${hops.map(h => h.ip || h.host || h).join(' → ')}` : (data.message || 'Traceroute finished'), 'info', 10000);
+        showDiagnostic('Traceroute', hops.length ? `${hops.length} hops · ${hops.map(h => h.ip || h.host || h).join(' → ')}` : (data.message || 'Traceroute finished'));
     } catch (error) {
-        showError(`Traceroute failed: ${error.message}`);
+        showDiagnostic('Traceroute failed', error.message);
     } finally {
         hideGlobalLoading();
     }
@@ -944,7 +1020,7 @@ async function deleteDevice() {
     try {
         await apiRequest(`/api/devices/${deviceId}`, { method: 'DELETE' });
         showSuccess('Device deleted');
-        window.location.href = '/';
+        window.location.href = '/devices';
     } catch (error) {
         showError(`Delete failed: ${error.message}`);
     }

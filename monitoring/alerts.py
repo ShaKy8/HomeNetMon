@@ -543,13 +543,14 @@ This is an automated message from HomeNetMon.
 
     @staticmethod
     def _click_url(alert):
-        """Where a tap on the push lands: the device page, or the page that owns the alert type."""
+        """Open the exact alert and carry context for a link whose alert later expires."""
         base = (Config.BASE_URL or '').rstrip('/')
+        link = f"{base}/alerts?alert_id={alert.id}"
         if alert.alert_type.startswith('security_'):
-            return f"{base}/security"
-        if alert.alert_type in ('wan_down', 'wan_recovery', 'gateway_down'):
-            return f"{base}/alerts"
-        return f"{base}/device/{alert.device_id}" if alert.device_id else f"{base}/alerts"
+            return f"{link}&alert_type_prefix=security_"
+        if alert.device_id and alert.alert_type not in ('wan_down', 'wan_recovery', 'gateway_down'):
+            return f"{link}&device_id={alert.device_id}"
+        return link
 
     def send_push_notification(self, alert):
         """One ntfy push per alert, styled by type, deep-linked, logged with the alert id."""

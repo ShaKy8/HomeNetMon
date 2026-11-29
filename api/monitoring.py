@@ -4,7 +4,7 @@ import subprocess
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 
 from flask import Blueprint, current_app, jsonify, request
@@ -203,6 +203,9 @@ def _alert_params(source):
             return int(value) if value not in (None, '') else None
         except (TypeError, ValueError):
             return None
+    def as_id(key):
+        value = as_int(key)
+        return value if value is not None and 0 < value < 2**63 else None
     severity = get('severity') or ''
     severities = [x.strip().lower() for x in severity.split(',') if x.strip()] if isinstance(severity, str) else list(severity or [])
     status = (get('status') or '').lower()
@@ -222,7 +225,8 @@ def _alert_params(source):
         'severities': [x for x in severities if x in ALERT_SEVERITIES],
         'status': status,
         'hours': 168 if hours is None else max(0, hours),
-        'device_id': as_int('device_id'),
+        'device_id': as_id('device_id'),
+        'alert_id': as_id('alert_id'),
         'alert_type': (get('alert_type') or '').strip() or None,
         'alert_type_prefix': (get('alert_type_prefix') or '').strip() or None,
         'q': (get('q') or '').strip() or None,
@@ -237,6 +241,8 @@ def _alert_base_query(params):
         query = query.filter(Alert.created_at >= datetime.utcnow() - timedelta(hours=params['hours']))
     if params['device_id']:
         query = query.filter(Alert.device_id == params['device_id'])
+    if params['alert_id']:
+        query = query.filter(Alert.id == params['alert_id'])
     if params['alert_type']:
         query = query.filter(Alert.alert_type == params['alert_type'])
     if params['alert_type_prefix']:
@@ -276,13 +282,23 @@ def get_alerts():
 
     Query: severity (csv of critical|high|warning|medium|low|info), status
     (active default | unacknowledged | acknowledged | resolved | all), hours
-    (168 default, 0 = all time), device_id, alert_type, alert_type_prefix, q
+    (168 default, 0 = all time), device_id, alert_id (includes all statuses and ages),
+    alert_type, alert_type_prefix, q
     (message / device name / IP substring), sort (created_at | priority_score),
     page, per_page (50 default, 200 max).
     """
     try:
         params = _alert_params(request.args)
         page = max(1, request.args.get('page', default=1, type=int) or 1)
+        if 'alert_id' in request.args and params['alert_id'] is None:
+            return jsonify({'error': 'alert_id must be a positive integer'}), 400
+        if params['alert_id'] is not None:
+            # The other link parameters are fallback context if the alert has expired.
+            params.update(status='all', hours=0, severities=[], device_id=None, alert_type=None,
+                          alert_type_prefix=None, q=None)
+            page = 1
+        elif 'device_id' in request.args and params['device_id'] is None:
+            return jsonify({'error': 'device_id must be a positive integer'}), 400
         per_page = request.args.get('per_page', type=int) or request.args.get('limit', type=int) or 50
         per_page = max(1, min(per_page, 200))
 
@@ -353,11 +369,12 @@ def acknowledge_all_alerts():
         data = request.get_json(silent=True) or {}
         acknowledged_by = data.get('acknowledged_by', 'web_user')
         params = _alert_params(data)
-        if params['status'] in ('resolved', 'all'):
-            params['status'] = 'active'
-        if not data.get('hours') and 'hours' not in data:
+        for key in ('alert_id', 'device_id'):
+            if key in data and params[key] is None:
+                return jsonify({'error': f'{key} must be a positive integer'}), 400
+        if 'hours' not in data:
             params['hours'] = 0   # "all" means every open alert unless a window is given
-        ids = [row[0] for row in _alert_query(params).filter(Alert.acknowledged == False)
+        ids = [row[0] for row in _alert_query(params).filter(Alert.resolved == False, Alert.acknowledged == False)
                .with_entities(Alert.id).order_by(None).all()]
         acknowledged_count = 0
         if ids:
@@ -620,7 +637,7 @@ def _bandwidth_base_query(cutoff, interface):
 @monitoring_bp.route('/bandwidth/timeline', methods=['GET'])
 @create_endpoint_limiter('relaxed')
 def get_bandwidth_timeline():
-    """Interface throughput bucketed for charts (sum across interfaces per bucket)."""
+    """Bucket interface throughput samples into UTC intervals for charts."""
     try:
         hours, interface, cutoff = _bandwidth_window_args()
         interval = request.args.get('interval', default='hour')
@@ -629,7 +646,7 @@ def get_bandwidth_timeline():
 
         buckets = {}
         for r in rows:
-            minute = int(r.timestamp.timestamp() // 60)
+            minute = int(r.timestamp.replace(tzinfo=timezone.utc).timestamp() // 60)
             key = (minute // bucket_minutes) * bucket_minutes
             b = buckets.setdefault(key, {'in': [], 'out': [], 'bytes_in': 0, 'bytes_out': 0, 'n': 0})
             b['in'].append(r.mbps_in or 0)
@@ -642,7 +659,7 @@ def get_bandwidth_timeline():
         for key in sorted(buckets):
             b = buckets[key]
             timeline.append({
-                'timestamp': datetime.utcfromtimestamp(key * 60).strftime('%Y-%m-%d %H:%M:%S'),
+                'timestamp': datetime.fromtimestamp(key * 60, tz=timezone.utc).strftime('%Y-%m-%d %H:%M:%S'),
                 'avg_bandwidth_in_mbps': sum(b['in']) / len(b['in']),
                 'avg_bandwidth_out_mbps': sum(b['out']) / len(b['out']),
                 'peak_bandwidth_in_mbps': max(b['in']),
@@ -995,7 +1012,8 @@ def get_wan_status():
 def get_monitoring_summary():
     """Get comprehensive monitoring summary for high-level dashboard"""
     try:
-        from models import Device, Alert, MonitoringData
+        from models import MonitoringData, db
+        from sqlalchemy import func
         from datetime import datetime, timedelta
 
         from services.device_counts import summarize
@@ -1009,15 +1027,10 @@ def get_monitoring_summary():
 
         # Calculate average response time from recent monitoring data
         one_hour_ago = datetime.utcnow() - timedelta(hours=1)
-        recent_data = MonitoringData.query.filter(
+        avg_response_time = db.session.query(func.avg(MonitoringData.response_time)).filter(
             MonitoringData.timestamp >= one_hour_ago,
-            MonitoringData.response_time.isnot(None)
-        ).all()
-
-        avg_response_time = 0
-        if recent_data:
-            response_times = [d.response_time for d in recent_data if d.response_time]
-            avg_response_time = sum(response_times) / len(response_times) if response_times else 0
+            MonitoringData.response_time != 0,
+        ).scalar() or 0
 
         # Network uptime = share of monitored (pinged) devices currently up
         network_uptime = "0.0%"
@@ -1031,6 +1044,9 @@ def get_monitoring_summary():
             'devices_down': devices_down,
             'devices_unknown': devices_unknown,
             'active_alerts': active_alerts,
+            'critical_devices': counts['critical_devices'],
+            'critical_devices_up': counts['critical_devices_up'],
+            'critical_attention': counts['critical_attention'],
             'avg_response_time': round(avg_response_time, 2),
             'network_uptime': network_uptime,
             'network_range': network_range,

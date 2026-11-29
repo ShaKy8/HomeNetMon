@@ -20,7 +20,7 @@ from collections import defaultdict, deque
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional, Tuple, Any, Set
 
-from models import db, Device, MonitoringData, Configuration
+from models import db, Device, MonitoringData, Configuration, WanCheck
 
 logger = logging.getLogger(__name__)
 
@@ -605,6 +605,10 @@ class NetworkTopologyEngine:
         from constants import DEVICE_DOWN_AFTER_SECONDS
         batch = Device.batch_get_device_data([d.id for d in devices])
         down_before = datetime.utcnow() - timedelta(seconds=DEVICE_DOWN_AFTER_SECONDS)
+        gateway_ip = (Configuration.get_value('wan_gateway_ip', '') or '').strip()
+        if not gateway_ip:
+            latest_wan_check = WanCheck.query.order_by(WanCheck.timestamp.desc()).first()
+            gateway_ip = latest_wan_check.gateway_ip if latest_wan_check else None
 
         def status_of(device):
             if not device.last_seen:
@@ -627,7 +631,8 @@ class NetworkTopologyEngine:
             ) else 'endpoint'
 
             node_size = 'large' if node_type == 'infrastructure' else 'medium'
-            if device.ip_address and device.ip_address.endswith('.1'):
+            is_gateway = bool(gateway_ip and device.ip_address == gateway_ip)
+            if is_gateway:
                 node_size = 'xlarge'
 
             visualization['nodes'].append({
@@ -635,12 +640,16 @@ class NetworkTopologyEngine:
                 'label': device.display_name,
                 'ip_address': device.ip_address,
                 'device_type': device.device_type,
+                'device_group': device.device_group,
+                'room_location': device.room_location,
                 'vendor': device.vendor,
                 'node_type': node_type,
+                'is_gateway': is_gateway,
                 'size': node_size,
                 'status': status_of(device),
                 'active_alerts': batch['alert_counts'].get(device.id, 0),
-                'last_seen': device.last_seen.isoformat() if device.last_seen else None,
+                'last_seen': device.last_seen.isoformat() + 'Z' if device.last_seen else None,
+                'response_time': batch['monitoring_data'][device.id].response_time if device.id in batch['monitoring_data'] else None,
                 'subnet': '.'.join(device.ip_address.split('.')[:3]) + '.0/24' if device.ip_address else None
             })
 

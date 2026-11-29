@@ -34,7 +34,7 @@ DATABASE_URL=sqlite:///:memory: venv/bin/python scripts/generate_api_reference.p
 | `POST` | `/api/devices/ping-all` | Ping all monitored devices Rate limit tier: intensive. |
 | `POST` | `/api/devices/reclassify` | Re-run device type classification. Body {"all": true} redoes every auto-classified device; default is only devices still typed 'unknown'. User-set types on the device page are kept because they are never 'unknown'. Rate limit tier: strict. |
 | `POST` | `/api/devices/scan-now` | Trigger a manual network scan with progress updates Rate limit tier: critical. |
-| `GET` | `/api/devices/scan-status` | Get current scan status Rate limit tier: relaxed. |
+| `GET` | `/api/devices/scan-status` | Get the active or most recent discovery scan in the current worker. Rate limit tier: relaxed. |
 | `GET` | `/api/devices/types` | Get all device types Rate limit tier: relaxed. |
 | `DELETE` | `/api/devices/{device_id}` | Delete a device Rate limit tier: strict. |
 | `GET` | `/api/devices/{device_id}` | Get specific device details Rate limit tier: relaxed. |
@@ -50,7 +50,7 @@ DATABASE_URL=sqlite:///:memory: venv/bin/python scripts/generate_api_reference.p
 |---|---|---|
 | `GET` | `/api/monitoring/bandwidth/devices` | Per-interface ranking (kept at this URL for the analytics page). Rate limit tier: relaxed. |
 | `GET` | `/api/monitoring/bandwidth/summary` | Aggregate host throughput over the window, plus per-interface totals. Rate limit tier: relaxed. |
-| `GET` | `/api/monitoring/bandwidth/timeline` | Interface throughput bucketed for charts (sum across interfaces per bucket). Rate limit tier: relaxed. |
+| `GET` | `/api/monitoring/bandwidth/timeline` | Bucket interface throughput samples into UTC intervals for charts. Rate limit tier: relaxed. |
 | `GET` | `/api/monitoring/data` | Get monitoring data with optional filtering and pagination Rate limit tier: relaxed. |
 | `GET` | `/api/monitoring/summary` | Get comprehensive monitoring summary for high-level dashboard Rate limit tier: relaxed. |
 | `GET` | `/api/monitoring/wan` | Internet / gateway reachability: current state plus availability over ?hours= (24). Rate limit tier: relaxed. |

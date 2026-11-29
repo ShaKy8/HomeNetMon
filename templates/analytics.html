@@ -1,1878 +1,451 @@
 {% extends "base_beautiful.html" %}
 
-{% block title %}Analytics - HomeNetMon{% endblock %}
+{% block title %}Trends - HomeNetMon{% endblock %}
 
 {% block extra_css %}
 <style>
-/* Analytics-specific dark theme styles */
-
-/* Page Header */
-.page-header {
-    text-align: center;
-    margin-bottom: 2rem;
-    padding: 2rem 0;
-    background: rgba(255, 255, 255, 0.02);
-    border-radius: 16px;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    backdrop-filter: blur(20px);
-}
-:where([data-bs-theme="light"]) .page-header {
-    background-color: rgba(255, 255, 255, 0.8);
-    border: 1px solid rgba(0, 0, 0, 0.1);
-}
-
-/* Controls Section */
-.controls-section {
+.trends-header, .trends-actions, .trends-tabs {
     display: flex;
-    justify-content: space-between;
     align-items: center;
-    margin-bottom: 2rem;
-    background: rgba(255, 255, 255, 0.02);
-    backdrop-filter: blur(20px);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 16px;
-    padding: 1.5rem;
+    flex-wrap: wrap;
+    gap: .65rem;
 }
-:where([data-bs-theme="light"]) .controls-section {
-    background-color: rgba(255, 255, 255, 0.8);
-    border: 1px solid rgba(0, 0, 0, 0.1);
+.trends-header { justify-content: space-between; margin-bottom: 1rem; }
+.trends-header h1 { font-size: clamp(1.5rem, 3vw, 2rem); margin: 0; }
+.trends-muted { color: var(--muted-ink); }
+.trends-header p { margin: .15rem 0 0; }
+.trends-actions label { font-weight: 600; }
+.trends-button, .trends-select {
+    border: 1px solid var(--line);
+    border-radius: .45rem;
+    color: var(--ink);
+    background: var(--surface);
+    padding: .4rem .65rem;
+    min-height: 44px;
 }
-
-.analytics-controls-left h1 {
-    color: #e0e0e0;
-    margin-bottom: 0.5rem;
+.trends-button:hover, .trends-button[aria-selected="true"] {
+    color: var(--focus);
+    background: var(--soft-active);
 }
-:where([data-bs-theme="light"]) .analytics-controls-left h1 {
-    color: rgba(0, 0, 0, 0.8);
-}
-
-.analytics-controls-left i {
-    color: rgba(59, 130, 246, 0.8);
-}
-:where([data-bs-theme="light"]) .analytics-controls-left i {
-    color: #2563eb;
-}
-
-/* Active Filters */
-#active-filters {
-    background: rgba(59, 130, 246, 0.1);
-    border: 1px solid rgba(59, 130, 246, 0.3);
-    border-radius: 8px;
-    padding: 0.75rem 1rem;
-    margin-top: 1rem;
-}
-
-#active-filters .text-muted {
-    color: rgba(255, 255, 255, 0.6) !important;
-}
-:where([data-bs-theme="light"]) #active-filters .text-muted {
-    color: rgba(0, 0, 0, 0.7) !important;
-}
-
-#filter-badges .badge {
-    background: rgba(59, 130, 246, 0.3) !important;
-    color: #e0e0e0;
-    border: 1px solid rgba(59, 130, 246, 0.4);
-}
-:where([data-bs-theme="light"]) #filter-badges .badge {
-    color: rgba(0, 0, 0, 0.8);
-}
-
-.btn-link {
-    color: rgba(255, 255, 255, 0.7);
-    text-decoration: none;
-}
-:where([data-bs-theme="light"]) .btn-link {
-    color: rgba(0, 0, 0, 0.8);
-}
-
-.btn-link:hover {
-    color: rgba(255, 255, 255, 0.9);
-}
-:where([data-bs-theme="light"]) .btn-link:hover {
-    color: rgba(0, 0, 0, 0.9);
-}
-
-/* Mobile Analytics Overview */
-.mobile-analytics-overview {
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 16px;
-    backdrop-filter: blur(20px);
-    padding: 1.5rem;
-    margin-bottom: 2rem;
-}
-:where([data-bs-theme="light"]) .mobile-analytics-overview {
-    background-color: rgba(255, 255, 255, 0.8);
-    border: 1px solid rgba(0, 0, 0, 0.1);
-}
-
-.mobile-analytics-overview .text-center {
-    color: #e0e0e0;
-}
-:where([data-bs-theme="light"]) .mobile-analytics-overview .text-center {
-    color: rgba(0, 0, 0, 0.8);
-}
-
-.mobile-analytics-overview .text-muted {
-    color: rgba(255, 255, 255, 0.6) !important;
-}
-:where([data-bs-theme="light"]) .mobile-analytics-overview .text-muted {
-    color: rgba(0, 0, 0, 0.7) !important;
-}
-
-/* Navigation Tabs */
-.analytics-navigation {
-    margin-bottom: 2rem;
-}
-
-.nav-pills .nav-link {
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    color: rgba(255, 255, 255, 0.7);
-    margin: 0 0.25rem;
-    border-radius: 12px;
-    padding: 0.75rem 1.5rem;
-    transition: all 0.3s ease;
-}
-:where([data-bs-theme="light"]) .nav-pills .nav-link {
-    background-color: rgba(255, 255, 255, 0.8);
-    border: 1px solid rgba(0, 0, 0, 0.1);
-    color: rgba(0, 0, 0, 0.8);
-}
-
-.nav-pills .nav-link:hover {
-    background: rgba(255, 255, 255, 0.1);
-    color: rgba(255, 255, 255, 0.9);
-    transform: translateY(-2px);
-}
-:where([data-bs-theme="light"]) .nav-pills .nav-link:hover {
-    background-color: rgba(0, 0, 0, 0.08);
-    color: rgba(0, 0, 0, 0.9);
-}
-
-.nav-pills .nav-link.active {
-    background: rgba(59, 130, 246, 0.3);
-    border-color: rgba(59, 130, 246, 0.5);
-    color: #ffffff;
-}
-:where([data-bs-theme="light"]) .nav-pills .nav-link.active {
-    color: #1e293b;
-}
-
-.nav-pills .nav-link i {
-    opacity: 0.8;
-}
-
-/* Modern Cards */
-.modern-analytics-card {
-    background: rgba(255, 255, 255, 0.03);
-    backdrop-filter: blur(20px);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 16px;
-    padding: 1.5rem;
-    margin-bottom: 1.5rem;
-    transition: all 0.3s ease;
-}
-:where([data-bs-theme="light"]) .modern-analytics-card {
-    background-color: rgba(255, 255, 255, 0.8);
-    border: 1px solid rgba(0, 0, 0, 0.1);
-}
-
-.modern-analytics-card:hover {
-    transform: translateY(-4px);
-    box-shadow: 0 15px 35px rgba(0, 0, 0, 0.3);
-    border-color: rgba(255, 255, 255, 0.2);
-}
-:where([data-bs-theme="light"]) .modern-analytics-card:hover {
-    box-shadow: 0 15px 35px rgba(0, 0, 0, 0.1);
-    border-color: rgba(0, 0, 0, 0.2);
-}
-
-.modern-analytics-card .card-header {
-    background: transparent;
-    border: none;
-    padding: 0 0 1rem 0;
-    color: #e0e0e0;
-}
-:where([data-bs-theme="light"]) .modern-analytics-card .card-header {
-    color: rgba(0, 0, 0, 0.8);
-}
-
-.modern-analytics-card .card-body {
-    padding: 0;
-    color: #b0b0b0;
-}
-:where([data-bs-theme="light"]) .modern-analytics-card .card-body {
-    color: rgba(0, 0, 0, 0.7);
-}
-
-/* Health Score Circle */
-#health-score-circle {
-    background: rgba(255, 255, 255, 0.05);
-    backdrop-filter: blur(10px);
-    transition: all 0.3s ease;
-}
-:where([data-bs-theme="light"]) #health-score-circle {
-    background-color: rgba(255, 255, 255, 0.8);
-}
-
-#health-score-value {
-    color: #ffffff;
-    font-weight: 300;
-}
-:where([data-bs-theme="light"]) #health-score-value {
-    color: #1e293b;
-}
-
-/* Metrics Grid */
-.metrics-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-    gap: 1rem;
-    margin: 1rem 0;
-}
-
-.metric-item {
-    text-align: center;
+.trends-button[aria-selected="true"] { font-weight: 650; }
+.trends-tabs { gap: .35rem; margin-bottom: 1rem; }
+.trends-panel {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: .65rem;
     padding: 1rem;
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 12px;
-    backdrop-filter: blur(10px);
+    margin-bottom: .8rem;
+    min-width: 0;
 }
-:where([data-bs-theme="light"]) .metric-item {
-    background-color: rgba(255, 255, 255, 0.8);
-    border: 1px solid rgba(0, 0, 0, 0.1);
-}
-
-.metric-item .text-muted {
-    color: rgba(255, 255, 255, 0.6) !important;
-}
-:where([data-bs-theme="light"]) .metric-item .text-muted {
-    color: rgba(0, 0, 0, 0.7) !important;
-}
-
-.metric-item .fw-bold {
-    color: #e0e0e0;
-}
-:where([data-bs-theme="light"]) .metric-item .fw-bold {
-    color: rgba(0, 0, 0, 0.8);
-}
-
-/* Insights Cards */
-.insights-card {
-    background: rgba(245, 158, 11, 0.1);
-    border: 1px solid rgba(245, 158, 11, 0.3);
-    border-radius: 16px;
-    margin-bottom: 1.5rem;
-}
-
-.insights-card .card-header {
-    background: rgba(245, 158, 11, 0.2);
-    border-bottom: 1px solid rgba(245, 158, 11, 0.3);
-}
-
-.insights-card .text-warning {
-    color: #fbbf24 !important;
-}
-:where([data-bs-theme="light"]) .insights-card .text-warning {
-    color: #d97706 !important;
-}
-
-/* Progress Bars */
-.progress {
-    background: rgba(255, 255, 255, 0.1);
-    border-radius: 8px;
-}
-:where([data-bs-theme="light"]) .progress {
-    background-color: rgba(0, 0, 0, 0.08);
-}
-
-.progress-bar {
-    background: linear-gradient(45deg, rgba(59, 130, 246, 0.8), rgba(99, 102, 241, 0.8));
-}
-
-/* Fun Facts Grid */
-.fun-facts-grid {
+.trends-panel h2 { margin: 0 0 .45rem; font-size: 1.1rem; font-weight: 650; }
+.trends-panel p { margin-bottom: .5rem; }
+.trends-signals {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-    gap: 1rem;
-    margin: 1rem 0;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+    gap: .65rem;
+    margin: .75rem 0;
 }
-
-.fun-fact-item {
-    text-align: center;
-    padding: 1.5rem;
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 12px;
-    backdrop-filter: blur(10px);
-    transition: all 0.3s ease;
-}
-:where([data-bs-theme="light"]) .fun-fact-item {
-    background-color: rgba(255, 255, 255, 0.8);
-    border: 1px solid rgba(0, 0, 0, 0.1);
-}
-
-.fun-fact-item:hover {
-    transform: translateY(-2px);
-    background: rgba(255, 255, 255, 0.05);
-}
-:where([data-bs-theme="light"]) .fun-fact-item:hover {
-    background-color: rgba(0, 0, 0, 0.05);
-}
-
-.fun-fact-item .h4 {
-    margin-bottom: 0.5rem;
-}
-
-.fun-fact-item .text-muted {
-    color: rgba(255, 255, 255, 0.6) !important;
-}
-:where([data-bs-theme="light"]) .fun-fact-item .text-muted {
-    color: rgba(0, 0, 0, 0.7) !important;
-}
-
-.fun-fact-item .fw-bold {
-    color: #e0e0e0;
-}
-:where([data-bs-theme="light"]) .fun-fact-item .fw-bold {
-    color: rgba(0, 0, 0, 0.8);
-}
-
-/* Device Insights */
-.device-insights-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 2rem;
-    margin: 1rem 0;
-}
-
-.device-list-item {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 0.5rem 0;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-}
-:where([data-bs-theme="light"]) .device-list-item {
-    border-bottom: 1px solid rgba(0, 0, 0, 0.1);
-}
-
-.device-list-item:last-child {
-    border-bottom: none;
-}
-
-.device-list-item span {
-    color: #b0b0b0;
-}
-:where([data-bs-theme="light"]) .device-list-item span {
-    color: rgba(0, 0, 0, 0.7);
-}
-
-.badge {
-    background: rgba(59, 130, 246, 0.3) !important;
-    color: #e0e0e0;
-    border: 1px solid rgba(59, 130, 246, 0.4);
-}
-:where([data-bs-theme="light"]) .badge {
-    color: rgba(0, 0, 0, 0.8);
-}
-
-.bg-success {
-    background: rgba(34, 197, 94, 0.3) !important;
-    border-color: rgba(34, 197, 94, 0.4);
-    color: #86efac !important;
-}
-:where([data-bs-theme="light"]) .bg-success {
-    color: #15803d !important;
-}
-
-.bg-info {
-    background: rgba(59, 130, 246, 0.3) !important;
-    border-color: rgba(59, 130, 246, 0.4);
-    color: #93c5fd !important;
-}
-:where([data-bs-theme="light"]) .bg-info {
-    color: #2563eb !important;
-}
-
-/* Chart Containers */
-.chart-container {
-    position: relative;
-    height: 300px;
-    margin: 1rem 0;
-    background: rgba(255, 255, 255, 0.02);
-    border-radius: 12px;
-    padding: 1rem;
-}
-:where([data-bs-theme="light"]) .chart-container {
-    background-color: rgba(0, 0, 0, 0.02);
-}
-
-.chart-container canvas {
-    filter: brightness(1.1);
-}
-
-/* Loading States */
-.placeholder-glow .placeholder {
-    background: linear-gradient(90deg, rgba(255, 255, 255, 0.1) 25%, rgba(255, 255, 255, 0.2) 50%, rgba(255, 255, 255, 0.1) 75%);
-    animation: placeholder-glow 2s ease-in-out infinite;
-}
-:where([data-bs-theme="light"]) .placeholder-glow .placeholder {
-    background-image: linear-gradient(90deg, rgba(0, 0, 0, 0.08) 25%, rgba(0, 0, 0, 0.12) 50%, rgba(0, 0, 0, 0.08) 75%);
-}
-
-@keyframes placeholder-glow {
-    0% { opacity: 0.5; }
-    50% { opacity: 1; }
-    100% { opacity: 0.5; }
-}
-
-/* Status Indicators */
-.status-connected {
-    background: rgba(34, 197, 94, 0.2);
-    border: 1px solid rgba(34, 197, 94, 0.3);
-    color: #86efac;
-    border-radius: 8px;
-    padding: 0.5rem 1rem;
-}
-:where([data-bs-theme="light"]) .status-connected {
-    color: #15803d;
-}
-
-.status-disconnected {
-    background: rgba(239, 68, 68, 0.2);
-    border: 1px solid rgba(239, 68, 68, 0.3);
-    color: #fca5a5;
-    border-radius: 8px;
-    padding: 0.5rem 1rem;
-}
-:where([data-bs-theme="light"]) .status-disconnected {
-    color: #dc2626;
-}
-
-/* Bandwidth Consumers */
-.bandwidth-consumer-item {
-    padding: 1rem;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-    transition: all 0.3s ease;
-}
-:where([data-bs-theme="light"]) .bandwidth-consumer-item {
-    border-bottom: 1px solid rgba(0, 0, 0, 0.1);
-}
-
-.bandwidth-consumer-item:hover {
-    background: rgba(255, 255, 255, 0.02);
-}
-:where([data-bs-theme="light"]) .bandwidth-consumer-item:hover {
-    background-color: rgba(0, 0, 0, 0.02);
-}
-
-.bandwidth-consumer-item:last-child {
-    border-bottom: none;
-}
-
-.bandwidth-consumer-item .fw-bold {
-    color: #e0e0e0;
-}
-:where([data-bs-theme="light"]) .bandwidth-consumer-item .fw-bold {
-    color: rgba(0, 0, 0, 0.8);
-}
-
-.bandwidth-consumer-item .text-muted {
-    color: rgba(255, 255, 255, 0.6) !important;
-}
-:where([data-bs-theme="light"]) .bandwidth-consumer-item .text-muted {
-    color: rgba(0, 0, 0, 0.7) !important;
-}
-
-/* Responsive Design */
-@media (max-width: 768px) {
-    .controls-section {
-        flex-direction: column;
-        gap: 1rem;
-        align-items: stretch;
-    }
-
-    .device-insights-grid {
-        grid-template-columns: 1fr;
-        gap: 1rem;
-    }
-
-    .metrics-grid {
-        grid-template-columns: repeat(2, 1fr);
-    }
-
-    .fun-facts-grid {
-        grid-template-columns: repeat(2, 1fr);
-    }
-
-    .nav-pills {
-        flex-wrap: wrap;
-        justify-content: center;
-    }
-
-    .nav-pills .nav-link {
-        margin: 0.25rem;
-        font-size: 0.875rem;
-        padding: 0.5rem 1rem;
-    }
-}
-
-/* Collapsible Sections */
-.collapse.show {
-    animation: fadeIn 0.3s ease-in-out;
-}
-
-@keyframes fadeIn {
-    from {
-        opacity: 0;
-        transform: translateY(-10px);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0);
-    }
-}
-
-/* Button Groups */
-.btn-group .btn-check:checked + .btn-outline-primary {
-    background: rgba(59, 130, 246, 0.3);
-    border-color: rgba(59, 130, 246, 0.5);
-    color: #ffffff;
-}
-:where([data-bs-theme="light"]) .btn-group .btn-check:checked + .btn-outline-primary {
-    color: #1e293b;
-}
-
-.btn-outline-primary {
-    color: rgba(255, 255, 255, 0.7);
-    border-color: rgba(255, 255, 255, 0.3);
-    background: rgba(255, 255, 255, 0.05);
-}
-:where([data-bs-theme="light"]) .btn-outline-primary {
-    color: rgba(0, 0, 0, 0.8);
-    border-color: rgba(0, 0, 0, 0.3);
-    background-color: rgba(0, 0, 0, 0.05);
-}
-
-.btn-outline-primary:hover {
-    color: #ffffff;
-    background: rgba(59, 130, 246, 0.2);
-    border-color: rgba(59, 130, 246, 0.4);
-}
-:where([data-bs-theme="light"]) .btn-outline-primary:hover {
-    color: #1e293b;
-}
-
-/* Spinner */
-.spinner-border {
-    border-color: rgba(255, 255, 255, 0.3);
-    border-top-color: rgba(59, 130, 246, 0.8);
-}
-:where([data-bs-theme="light"]) .spinner-border {
-    border-color: rgba(0, 0, 0, 0.3);
-}
-
-.loading {
-    animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-    to { transform: rotate(360deg); }
-}
-
-/* Toast Notifications */
-.toast {
-    background: rgba(0, 0, 0, 0.9);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    color: white;
-}
-:where([data-bs-theme="light"]) .toast {
-    background-color: rgba(255, 255, 255, 0.9);
-    border: 1px solid rgba(0, 0, 0, 0.1);
-    color: #1e293b;
-}
-
-/* Tooltips */
-.btn[data-bs-toggle="tooltip"] {
-    color: rgba(255, 255, 255, 0.6);
-}
-:where([data-bs-theme="light"]) .btn[data-bs-toggle="tooltip"] {
-    color: rgba(0, 0, 0, 0.7);
-}
-
-.btn[data-bs-toggle="tooltip"]:hover {
-    color: rgba(255, 255, 255, 0.9);
-}
-:where([data-bs-theme="light"]) .btn[data-bs-toggle="tooltip"]:hover {
-    color: rgba(0, 0, 0, 0.9);
-}
+.trends-signals div { border-left: 2px solid var(--line); padding-left: .65rem; }
+.trends-signals dt { color: var(--muted-ink); font-weight: 500; }
+.trends-signals dd { font-size: 1.25rem; font-weight: 650; margin: 0; }
+.trends-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
+.trends-chart { position: relative; height: 16rem; margin: .65rem 0; }
+.trends-panel summary { cursor: pointer; color: var(--focus); min-height: 44px; padding: .55rem 0; }
+.trends-panel .table { margin: .4rem 0 0; }
+.trends-note { margin: 0 0 .4rem; color: var(--muted-ink); }
+.trends-link { color: var(--focus); }
+@media (max-width: 680px) { .trends-grid { grid-template-columns: minmax(0, 1fr); } }
 </style>
 {% endblock %}
 
 {% block content %}
-<!-- Page Header -->
-<div class="page-header">
-    <h1 class="page-title">📊 Network Analytics</h1>
-    <p class="page-subtitle">Comprehensive insights into your network performance and usage patterns</p>
-    <div class="page-version">v{{ app_version }}</div>
-</div>
-
-<!-- Controls Section -->
-<div class="controls-section">
-    <div class="analytics-controls-left">
-        <h2 class="h4 mb-0"><i class="bi bi-graph-up"></i> Network Analytics</h2>
+<div class="trends-header">
+    <div>
+        <h1>Trends</h1>
+        <p class="trends-muted">Compare sampled network performance and traffic on this host.</p>
     </div>
-
-    <div class="btn-group" role="group">
-        <button type="button" class="btn btn-outline-primary" id="refresh-analytics">
-            <i class="bi bi-arrow-clockwise"></i> Refresh
-        </button>
-        <div class="btn-group" role="group">
-            <input type="radio" class="btn-check" name="global-time-range" id="time-24h" value="24h" checked>
-            <label class="btn btn-outline-primary" for="time-24h">24h</label>
-
-            <input type="radio" class="btn-check" name="global-time-range" id="time-7d" value="7d">
-            <label class="btn btn-outline-primary" for="time-7d">7d</label>
-
-            <input type="radio" class="btn-check" name="global-time-range" id="time-30d" value="30d">
-            <label class="btn btn-outline-primary" for="time-30d">30d</label>
-        </div>
+    <div class="trends-actions">
+        <label for="analytics-range">Time range</label>
+        <select class="trends-select" id="analytics-range">
+            <option value="24">Last 24 hours</option>
+            <option value="168">Last 7 days</option>
+            <option value="720">Last 30 days</option>
+            <option value="2160">Last 90 days</option>
+        </select>
+        <button class="trends-button" type="button" id="refresh-analytics">Reload data</button>
     </div>
 </div>
 
-<!-- Mobile-first Analytics Overview -->
-<div class="d-block d-lg-none mb-4">
-    <div class="mobile-analytics-overview">
-        <div class="row text-center g-3">
-            <div class="col-4">
-                <div class="h3 mb-1" id="mobile-health-score">--</div>
-                <div class="small text-muted">Health</div>
-            </div>
-            <div class="col-4">
-                <div class="h3 mb-1" id="mobile-devices-up">--</div>
-                <div class="small text-muted">Online</div>
-            </div>
-            <div class="col-4">
-                <div class="h3 mb-1" id="mobile-alerts">--</div>
-                <div class="small text-muted">Alerts</div>
-            </div>
-        </div>
-    </div>
+<div class="trends-tabs" id="analytics-tabs" role="tablist" aria-label="Trend views">
+    {% for id, label in [('overview', 'Health'), ('performance', 'Performance'), ('devices', 'Devices'), ('bandwidth', 'Host bandwidth')] %}
+        <button class="trends-button{% if loop.first %} active{% endif %}" id="{{ id }}-tab" type="button"
+                data-bs-toggle="tab" data-bs-target="#{{ id }}-panel" aria-controls="{{ id }}-panel"
+                role="tab" aria-selected="{{ 'true' if loop.first else 'false' }}">{{ label }}</button>
+    {% endfor %}
 </div>
 
-<!-- Progressive Disclosure Navigation -->
-<div class="analytics-navigation mb-4">
-    <nav>
-        <div class="nav nav-pills justify-content-center" id="analytics-tabs" role="tablist">
-            <button class="nav-link active" id="overview-tab" data-bs-toggle="pill" data-bs-target="#overview-panel" type="button" role="tab" aria-controls="overview-panel" aria-selected="true">
-                <i class="bi bi-speedometer me-1"></i> Overview
-            </button>
-            <button class="nav-link" id="performance-tab" data-bs-toggle="pill" data-bs-target="#performance-panel" type="button" role="tab" aria-controls="performance-panel" aria-selected="false">
-                <i class="bi bi-graph-up-arrow me-1"></i> Performance
-            </button>
-            <button class="nav-link" id="devices-tab" data-bs-toggle="pill" data-bs-target="#devices-panel" type="button" role="tab" aria-controls="devices-panel" aria-selected="false">
-                <i class="bi bi-award me-1"></i> Devices
-            </button>
-            <button class="nav-link" id="bandwidth-tab" data-bs-toggle="pill" data-bs-target="#bandwidth-panel" type="button" role="tab" aria-controls="bandwidth-panel" aria-selected="false">
-                <i class="bi bi-speedometer2 me-1"></i> Bandwidth
-            </button>
+<p class="trends-note" id="trends-status" role="status">Loading trends…</p>
+<div class="tab-content">
+    <section class="tab-pane active" id="overview-panel" role="tabpanel" aria-labelledby="overview-tab" tabindex="0">
+        <div class="trends-panel">
+            <h2>Network health</h2>
+            <p class="trends-muted">The score combines current device reachability and alerts with pings in the selected window.</p>
+            <dl class="trends-signals">
+                <div><dt>Health score</dt><dd id="health-score-value">—</dd></div>
+                <div><dt>Devices online now</dt><dd id="trends-online">—</dd></div>
+                <div><dt>Ping success</dt><dd id="trends-success">—</dd></div>
+                <div><dt>Average reply</dt><dd id="trends-latency">—</dd></div>
+            </dl>
+            <p class="trends-muted" id="network-facts"></p>
         </div>
-    </nav>
+        <div class="trends-panel">
+            <h2>What to check</h2>
+            <ul class="mb-0" id="trends-insights"></ul>
+        </div>
+    </section>
+
+    <section class="tab-pane" id="performance-panel" role="tabpanel" aria-labelledby="performance-tab" tabindex="0">
+        <div class="trends-panel">
+            <h2>Reply time and ping success</h2>
+            <p id="trends-performance-note" class="trends-muted"></p>
+            <p id="trends-comparison" class="trends-muted" hidden></p>
+            <div class="trends-chart" hidden><canvas id="trends-chart" aria-label="Reply time and ping success" role="img"></canvas></div>
+            <details>
+                <summary>View performance samples</summary>
+                <div class="table-responsive"><table class="table table-sm">
+                    <thead><tr><th scope="col">Time (UTC)</th><th scope="col">Average reply</th><th scope="col">Success</th><th scope="col">Pings</th></tr></thead>
+                    <tbody id="trends-performance-rows"></tbody>
+                </table></div>
+            </details>
+        </div>
+        <div class="trends-panel">
+            <h2>Probe coverage by hour</h2>
+            <p id="trends-coverage-note" class="trends-muted"></p>
+            <div class="trends-chart" hidden><canvas id="hourly-pattern-chart" aria-label="Number of pings by hour of day" role="img"></canvas></div>
+            <details>
+                <summary>View hourly probe counts</summary>
+                <div class="table-responsive"><table class="table table-sm">
+                    <thead><tr><th scope="col">Hour (UTC)</th><th scope="col">Pings</th><th scope="col">Success</th></tr></thead>
+                    <tbody id="trends-coverage-rows"></tbody>
+                </table></div>
+            </details>
+            <details>
+                <summary>View probe counts by weekday</summary>
+                <div class="table-responsive"><table class="table table-sm">
+                    <thead><tr><th scope="col">Weekday (UTC)</th><th scope="col">Pings</th><th scope="col">Success</th></tr></thead>
+                    <tbody id="trends-weekday-rows"></tbody>
+                </table></div>
+            </details>
+        </div>
+    </section>
+
+    <section class="tab-pane" id="devices-panel" role="tabpanel" aria-labelledby="devices-tab" tabindex="0">
+        <p class="trends-muted" id="trends-device-note"></p>
+        <div class="trends-grid">
+            {% for id, label in [('most_reliable', 'Highest ping success'), ('least_reliable', 'Lowest ping success'),
+                                  ('fastest_devices', 'Fastest latest replies'), ('slowest_devices', 'Slowest latest replies')] %}
+                <section class="trends-panel">
+                    <h2>{{ label }}</h2>
+                    {% if id.endswith('_devices') %}<p class="trends-muted">Uses each device’s latest check, regardless of the time range.</p>{% endif %}
+                    <ul class="list-unstyled mb-0" id="trends-{{ id }}"></ul>
+                </section>
+            {% endfor %}
+        </div>
+        <div class="trends-panel">
+            <h2>Device types</h2>
+            <div class="table-responsive"><table class="table table-sm">
+                <thead><tr><th scope="col">Type</th><th scope="col">Devices</th><th scope="col">Average ping success</th></tr></thead>
+                <tbody id="trends-type-rows"></tbody>
+            </table></div>
+        </div>
+    </section>
+
+    <section class="tab-pane" id="bandwidth-panel" role="tabpanel" aria-labelledby="bandwidth-tab" tabindex="0">
+        <div class="trends-panel">
+            <h2>Host interface throughput</h2>
+            <p id="trends-bandwidth-note" class="trends-muted"></p>
+            <dl class="trends-signals">
+                <div><dt>Received</dt><dd id="trends-bytes-in">—</dd></div>
+                <div><dt>Sent</dt><dd id="trends-bytes-out">—</dd></div>
+                <div><dt>Interfaces sampled</dt><dd id="trends-interface-count">—</dd></div>
+            </dl>
+            <div class="trends-chart" hidden><canvas id="bandwidth-chart" aria-label="Host interface receive and send rates" role="img"></canvas></div>
+            <details>
+                <summary>View hourly throughput</summary>
+                <div class="table-responsive"><table class="table table-sm">
+                    <thead><tr><th scope="col">Hour (UTC)</th><th scope="col">Average receive rate</th><th scope="col">Average send rate</th></tr></thead>
+                    <tbody id="trends-bandwidth-rows"></tbody>
+                </table></div>
+            </details>
+        </div>
+        <div class="trends-panel">
+            <h2>Traffic by host interface</h2>
+            <div class="table-responsive"><table class="table table-sm">
+                <thead><tr><th scope="col">Interface</th><th scope="col">Received</th><th scope="col">Sent</th><th scope="col">Samples</th></tr></thead>
+                <tbody id="trends-interface-rows"></tbody>
+            </table></div>
+        </div>
+    </section>
 </div>
-
-<!-- Tab Content Container -->
-<div class="tab-content" id="analytics-tab-content">
-
-<!-- Overview Tab Panel -->
-<div class="tab-pane fade show active" id="overview-panel" role="tabpanel" aria-labelledby="overview-tab" tabindex="0">
-
-<!-- Network Health Score Card -->
-<div class="row mb-4">
-    <div class="col-12">
-        <div class="modern-analytics-card">
-            <div class="row align-items-center">
-                <div class="col-md-3 text-center">
-                    <div class="position-relative d-inline-block">
-                        <div id="health-score-circle" class="rounded-circle d-flex align-items-center justify-content-center"
-                             style="width: 120px; height: 120px; border: 8px solid #e9ecef;"
-                             role="img"
-                             aria-label="Network health score indicator"
-                             aria-describedby="health-score-description">
-                            <div class="text-center">
-                                <div id="health-score-value" class="h2 fw-bold mb-0" aria-live="polite">--</div>
-                                <small class="text-muted">Health Score</small>
-                            </div>
-                        </div>
-                        <div id="health-score-description" class="visually-hidden">Network health score out of 100, calculated from device uptime, response times, and network stability</div>
-                    </div>
-                </div>
-                <div class="col-md-6">
-                    <h5 id="health-status" class="mb-3">Network Status</h5>
-                    <div class="metrics-grid">
-                        <div class="metric-item">
-                            <div class="text-muted small">Devices Up</div>
-                            <div id="devices-up-count" class="fw-bold">--</div>
-                        </div>
-                        <div class="metric-item">
-                            <div class="text-muted small">Avg Response</div>
-                            <div id="avg-response-time" class="fw-bold">--</div>
-                        </div>
-                        <div class="metric-item">
-                            <div class="text-muted small">Success Rate</div>
-                            <div id="success-rate" class="fw-bold">--%</div>
-                        </div>
-                        <div class="metric-item">
-                            <div class="text-muted small">Total Devices</div>
-                            <div id="total-devices-count" class="fw-bold">--</div>
-                        </div>
-                    </div>
-                </div>
-                <div class="col-md-3">
-                    <h6 class="text-muted mb-2">Recommendations</h6>
-                    <div id="health-recommendations">
-                        <div class="placeholder-glow">
-                            <span class="placeholder col-12 mb-1"></span>
-                            <span class="placeholder col-8 mb-1"></span>
-                            <span class="placeholder col-10"></span>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
-<!-- Actionable Insights Section -->
-<div class="row mb-4">
-    <div class="col-12">
-        <div class="insights-card" id="insights-card" style="display: none;">
-            <div class="card-header">
-                <h6 class="mb-0">
-                    <i class="bi bi-lightbulb text-warning"></i> Actionable Insights
-                    <button class="btn btn-sm btn-link p-0 ms-1" data-bs-toggle="tooltip" title="AI-powered recommendations based on your network performance data">
-                        <i class="bi bi-info-circle"></i>
-                    </button>
-                </h6>
-            </div>
-            <div class="card-body">
-                <div id="actionable-insights" class="row">
-                    <div class="col-12">
-                        <div class="placeholder-glow">
-                            <span class="placeholder col-7 mb-2"></span>
-                            <span class="placeholder col-5 mb-2"></span>
-                            <span class="placeholder col-8"></span>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
-<!-- Fun Network Statistics -->
-<div class="row">
-    <div class="col-12">
-        <div class="modern-analytics-card">
-            <div class="card-header">
-                <h6 class="mb-0"><i class="bi bi-emoji-smile"></i> Fun Network Facts</h6>
-            </div>
-            <div class="card-body">
-                <div class="fun-facts-grid" id="network-facts">
-                    <div class="fun-fact-item">
-                        <div class="h4 mb-1">🏆</div>
-                        <div class="small text-muted">Network Champion</div>
-                        <div id="network-champion" class="fw-bold small">Loading...</div>
-                    </div>
-                    <div class="fun-fact-item">
-                        <div class="h4 mb-1">⚡</div>
-                        <div class="small text-muted">Speed Demon</div>
-                        <div id="speed-demon" class="fw-bold small">Loading...</div>
-                    </div>
-                    <div class="fun-fact-item">
-                        <div class="h4 mb-1">📊</div>
-                        <div class="small text-muted">Data Collected</div>
-                        <div id="total-pings" class="fw-bold small">Loading...</div>
-                    </div>
-                    <div class="fun-fact-item">
-                        <div class="h4 mb-1">🕒</div>
-                        <div class="small text-muted">Peak Activity</div>
-                        <div id="peak-activity-time" class="fw-bold small">Loading...</div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
-</div> <!-- End Overview Tab Panel -->
-
-<!-- Devices Tab Panel -->
-<div class="tab-pane fade" id="devices-panel" role="tabpanel" aria-labelledby="devices-tab" tabindex="0">
-
-<!-- Device Analytics Cards Row -->
-<div class="row mb-4">
-    <!-- Device Insights -->
-    <div class="col-lg-6 mb-4">
-        <div class="modern-analytics-card h-100">
-            <div class="card-header d-flex justify-content-between align-items-center">
-                <h6 class="mb-0">
-                    <i class="bi bi-award"></i> Device Champions
-                    <button class="btn btn-sm btn-link p-0 ms-1" data-bs-toggle="tooltip" title="Shows your most reliable devices and fastest performers based on uptime and response time statistics">
-                        <i class="bi bi-info-circle"></i>
-                    </button>
-                </h6>
-                <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#device-insights" aria-label="Toggle device insights" title="Toggle device insights">
-                    <i class="bi bi-chevron-down" aria-hidden="true"></i>
-                </button>
-            </div>
-            <div class="card-body collapse show" id="device-insights">
-                <div class="device-insights-grid">
-                    <div>
-                        <h6 class="text-success">🏆 Most Reliable</h6>
-                        <div id="most-reliable-devices">
-                            <div class="placeholder-glow">
-                                <div class="placeholder col-12 mb-2"></div>
-                                <div class="placeholder col-10 mb-2"></div>
-                                <div class="placeholder col-8"></div>
-                            </div>
-                        </div>
-                    </div>
-                    <div>
-                        <h6 class="text-warning">⚡ Fastest Response</h6>
-                        <div id="fastest-devices">
-                            <div class="placeholder-glow">
-                                <div class="placeholder col-12 mb-2"></div>
-                                <div class="placeholder col-10 mb-2"></div>
-                                <div class="placeholder col-8"></div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <hr class="my-3">
-
-                <h6 class="mb-3">📊 Device Types Performance</h6>
-                <div id="device-types-chart" class="chart-container">
-                    <canvas id="device-types-canvas" width="400" height="200"></canvas>
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <!-- Usage Patterns -->
-    <div class="col-lg-6 mb-4">
-        <div class="modern-analytics-card h-100">
-            <div class="card-header d-flex justify-content-between align-items-center">
-                <h6 class="mb-0">
-                    <i class="bi bi-clock-history"></i> Usage Patterns
-                    <button class="btn btn-sm btn-link p-0 ms-1" data-bs-toggle="tooltip" title="Analyze your network's activity patterns throughout the day to optimize performance and identify peak usage times">
-                        <i class="bi bi-info-circle"></i>
-                    </button>
-                </h6>
-                <button class="btn btn-sm btn-outline-secondary" data-bs-toggle="collapse" data-bs-target="#usage-patterns" aria-label="Toggle usage patterns" title="Toggle usage patterns">
-                    <i class="bi bi-chevron-down" aria-hidden="true"></i>
-                </button>
-            </div>
-            <div class="card-body collapse show" id="usage-patterns">
-                <div class="mb-3">
-                    <h6>📈 24-Hour Activity Pattern</h6>
-                    <div class="chart-container">
-                        <canvas id="hourly-pattern-chart"></canvas>
-                    </div>
-                </div>
-
-                <hr class="my-3">
-
-                <div class="metrics-grid text-center">
-                    <div class="metric-item">
-                        <div class="text-muted small">Peak Hour</div>
-                        <div id="peak-hour" class="fw-bold text-primary">--:--</div>
-                    </div>
-                    <div class="metric-item">
-                        <div class="text-muted small">Quiet Hour</div>
-                        <div id="quiet-hour" class="fw-bold text-secondary">--:--</div>
-                    </div>
-                    <div class="metric-item">
-                        <div class="text-muted small">Data Points</div>
-                        <div id="total-data-points" class="fw-bold">--</div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
-</div> <!-- End Devices Tab Panel -->
-
-<!-- Performance Tab Panel -->
-<div class="tab-pane fade" id="performance-panel" role="tabpanel" aria-labelledby="performance-tab" tabindex="0">
-
-<!-- Network Trends -->
-<div class="row mb-4">
-    <div class="col-12">
-        <div class="modern-analytics-card">
-            <div class="card-header d-flex justify-content-between align-items-center">
-                <h6 class="mb-0"><i class="bi bi-graph-up-arrow"></i> Network Performance Trends</h6>
-                <div class="btn-group btn-group-sm" role="group">
-                    <input type="radio" class="btn-check" name="trend-period" id="trend-7d" value="7" checked>
-                    <label class="btn btn-outline-primary" for="trend-7d">7 Days</label>
-
-                    <input type="radio" class="btn-check" name="trend-period" id="trend-30d" value="30">
-                    <label class="btn btn-outline-primary" for="trend-30d">30 Days</label>
-
-                    <input type="radio" class="btn-check" name="trend-period" id="trend-90d" value="90">
-                    <label class="btn btn-outline-primary" for="trend-90d">90 Days</label>
-                </div>
-            </div>
-            <div class="card-body">
-                <div class="row mb-3">
-                    <div class="col-md-6">
-                        <div class="d-flex align-items-center">
-                            <i class="bi bi-speedometer2 text-primary me-2"></i>
-                            <div>
-                                <div class="small text-muted">Response Time Trend</div>
-                                <div id="response-trend" class="fw-bold">--</div>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="col-md-6">
-                        <div class="d-flex align-items-center">
-                            <i class="bi bi-shield-check text-success me-2"></i>
-                            <div>
-                                <div class="small text-muted">Reliability Trend</div>
-                                <div id="reliability-trend" class="fw-bold">--</div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="chart-container" style="height: 400px;">
-                    <canvas id="trends-chart" aria-label="Network performance trends chart showing response time and success rate over time"></canvas>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
-</div> <!-- End Performance Tab Panel -->
-
-<!-- Bandwidth Tab Panel -->
-<div class="tab-pane fade" id="bandwidth-panel" role="tabpanel" aria-labelledby="bandwidth-tab" tabindex="0">
-
-<!-- Bandwidth Analytics -->
-<div class="row mb-4">
-    <div class="col-12">
-        <div class="modern-analytics-card">
-            <div class="card-header d-flex justify-content-between align-items-center">
-                <h6 class="mb-0">
-                    <i class="bi bi-speedometer"></i> Bandwidth Usage Analytics
-                    <button class="btn btn-sm btn-link p-0 ms-1" data-bs-toggle="tooltip" title="Monitor which devices are using the most bandwidth and track usage patterns over time">
-                        <i class="bi bi-info-circle"></i>
-                    </button>
-                </h6>
-                <div class="btn-group btn-group-sm" role="group">
-                    <input type="radio" class="btn-check" name="bandwidth-period" id="bw-24h" value="24" checked>
-                    <label class="btn btn-outline-primary" for="bw-24h">24 Hours</label>
-
-                    <input type="radio" class="btn-check" name="bandwidth-period" id="bw-7d" value="168">
-                    <label class="btn btn-outline-primary" for="bw-7d">7 Days</label>
-                </div>
-            </div>
-            <div class="card-body">
-                <!-- Network-wide bandwidth summary -->
-                <div class="metrics-grid mb-4">
-                    <div class="metric-item">
-                        <div class="h4 mb-1" id="total-bandwidth">--</div>
-                        <div class="text-muted small">Current Total</div>
-                    </div>
-                    <div class="metric-item">
-                        <div class="h4 mb-1" id="peak-bandwidth">--</div>
-                        <div class="text-muted small">Peak Usage</div>
-                    </div>
-                    <div class="metric-item">
-                        <div class="h4 mb-1" id="avg-bandwidth">--</div>
-                        <div class="text-muted small">Average Usage</div>
-                    </div>
-                    <div class="metric-item">
-                        <div class="h4 mb-1" id="total-data">--</div>
-                        <div class="text-muted small">Total Data</div>
-                    </div>
-                </div>
-
-                <!-- Bandwidth timeline chart -->
-                <div class="chart-container" style="height: 300px; margin-bottom: 20px;">
-                    <canvas id="bandwidth-chart"></canvas>
-                </div>
-
-                <!-- Top bandwidth consumers -->
-                <div class="row">
-                    <div class="col-12">
-                        <h6 class="mb-3">Busiest host interfaces</h6>
-                        <div id="bandwidth-consumers">
-                            <div class="text-center py-3">
-                                <div class="spinner-border spinner-border-sm text-primary" role="status">
-                                    <span class="visually-hidden">Loading...</span>
-                                </div>
-                                <div class="mt-2 text-muted">Loading bandwidth data...</div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
-</div> <!-- End Bandwidth Tab Panel -->
-
-</div> <!-- End Tab Content Container -->
-
 {% endblock %}
 
 {% block extra_js %}
 <script>
-    let deviceTypesChart, hourlyChart, trendsChart;
-    let bandwidthChart = null;
+document.addEventListener('DOMContentLoaded', function() {
+    const tabs = [...document.querySelectorAll('#analytics-tabs [role="tab"]')];
+    const range = document.getElementById('analytics-range');
+    const status = document.getElementById('trends-status');
+    let trendsChart, coverageChart, bandwidthChart;
+    let currentData;
+    let requestVersion = 0;
+    const cache = new Map();
+    const activeView = () => tabs.find(tab => tab.classList.contains('active')).id.replace('-tab', '');
+    const number = (value, unit = '') => Number.isFinite(value) ? value.toLocaleString() + unit : '—';
+    const text = (id, value) => { document.getElementById(id).textContent = value; };
+    const initialHours = new URLSearchParams(location.search).get('hours');
+    if ([...range.options].some(option => option.value === initialHours)) range.value = initialHours;
 
-    // Chart label, tick and grid colours for the current theme (the navbar switch sets data-bs-theme).
     function chartColors() {
-        const light = document.documentElement.getAttribute('data-bs-theme') === 'light';
+        const css = getComputedStyle(document.documentElement);
         return {
-            text: light ? '#1e293b' : '#e0e0e0',
-            ticks: light ? 'rgba(0, 0, 0, 0.7)' : '#b0b0b0',
-            grid: light ? 'rgba(0, 0, 0, 0.1)' : 'rgba(255, 255, 255, 0.1)'
+            text: css.getPropertyValue('--ink').trim(),
+            grid: css.getPropertyValue('--line').trim(),
+            first: css.getPropertyValue('--focus').trim(),
+            second: css.getPropertyValue('--attention').trim(),
         };
     }
 
-    // How to redraw each chart with the data it last showed, so a theme switch recolours it.
-    const chartRedraws = {};
-    new MutationObserver(() => Object.values(chartRedraws).forEach(redraw => redraw()))
-        .observe(document.documentElement, { attributes: true, attributeFilter: ['data-bs-theme'] });
-    let currentTimeRange = { hours: 24 };
-
-    // Initialize analytics page
-    document.addEventListener('DOMContentLoaded', function() {
-        loadAllAnalytics();
-
-        // Initialize tooltips
-        var tooltipTriggerList = [].slice.call(document.querySelectorAll('[data-bs-toggle="tooltip"]'));
-        var tooltipList = tooltipTriggerList.map(function (tooltipTriggerEl) {
-            return new bootstrap.Tooltip(tooltipTriggerEl);
-        });
-
-        // Handle tab switching to load appropriate data
-        document.querySelectorAll('#analytics-tabs button[data-bs-toggle="pill"]').forEach(button => {
-            button.addEventListener('shown.bs.tab', function(event) {
-                const targetId = event.target.getAttribute('data-bs-target');
-
-                // Load specific tab content based on which tab is active
-                switch(targetId) {
-                    case '#overview-panel':
-                        loadNetworkHealth();
-                        break;
-                    case '#performance-panel':
-                        loadNetworkTrends(7);
-                        break;
-                    case '#devices-panel':
-                        loadDeviceInsights();
-                        loadUsagePatterns();
-                        break;
-                    case '#bandwidth-panel':
-                        loadBandwidthAnalytics(24);
-                        break;
-                }
-            });
-        });
-
-        // Event listeners
-        document.getElementById('refresh-analytics').addEventListener('click', loadAllAnalytics);
-
-        // Global time range controls
-        document.querySelectorAll('input[name="global-time-range"]').forEach(radio => {
-            radio.addEventListener('change', (e) => {
-                const value = e.target.value;
-
-                switch(value) {
-                    case '24h':
-                        currentTimeRange = { hours: 24 };
-                        break;
-                    case '7d':
-                        currentTimeRange = { hours: 168 };
-                        break;
-                    case '30d':
-                        currentTimeRange = { days: 30 };
-                        break;
-                }
-
-                // Reload data for the current active tab
-                const activeTab = document.querySelector('#analytics-tabs .nav-link.active');
-                if (activeTab) {
-                    const targetId = activeTab.getAttribute('data-bs-target');
-                    switch(targetId) {
-                        case '#overview-panel':
-                            loadNetworkHealth();
-                            break;
-                        case '#performance-panel':
-                            loadNetworkTrends(currentTimeRange.days || Math.floor(currentTimeRange.hours / 24) || 7);
-                            break;
-                        case '#devices-panel':
-                            loadDeviceInsights();
-                            loadUsagePatterns();
-                            break;
-                        case '#bandwidth-panel':
-                            loadBandwidthAnalytics(currentTimeRange.hours || 24);
-                            break;
-                    }
-                } else {
-                    loadAllAnalytics();
-                }
-            });
-        });
-
-        // Trend period radio buttons
-        document.querySelectorAll('input[name="trend-period"]').forEach(radio => {
-            radio.addEventListener('change', (e) => {
-                loadNetworkTrends(parseInt(e.target.value));
-            });
-        });
-
-        // Bandwidth period radio buttons
-        document.querySelectorAll('input[name="bandwidth-period"]').forEach(radio => {
-            radio.addEventListener('change', (e) => {
-                loadBandwidthAnalytics(parseInt(e.target.value));
-            });
-        });
-    });
-
-    async function loadAllAnalytics() {
-        showLoadingState();
-
-        try {
-            await Promise.all([
-                loadNetworkHealth(),
-                loadDeviceInsights(),
-                loadUsagePatterns(),
-                loadNetworkTrends(7),  // Default 7 days
-                loadBandwidthAnalytics(24)  // Default 24 hours for bandwidth
-            ]);
-        } catch (error) {
-            console.error('Error loading analytics:', error);
-            showToast('Error loading analytics data', 'error');
-        }
-    }
-
-    async function loadNetworkHealth() {
-        try {
-            const params = new URLSearchParams(currentTimeRange);
-            const response = await fetch(`/api/analytics/network-health-score?${params}`);
-            const data = await response.json();
-
-            if (data.error) {
-                throw new Error(data.error);
-            }
-
-            updateHealthScoreDisplay(data);
-            updateMobileSummary(data);
-            updateActionableInsights(data);
-        } catch (error) {
-            console.error('Error loading network health:', error);
-            document.getElementById('health-score-value').textContent = 'Error';
-        }
-    }
-
-    async function loadDeviceInsights() {
-        try {
-            const params = new URLSearchParams(currentTimeRange); // follows the global range
-            const response = await fetch(`/api/analytics/device-insights?${params}`);
-            const data = await response.json();
-
-            if (data.error) {
-                throw new Error(data.error);
-            }
-
-            updateDeviceInsights(data);
-        } catch (error) {
-            console.error('Error loading device insights:', error);
-        }
-    }
-
-    async function loadUsagePatterns() {
-        try {
-            const response = await fetch('/api/analytics/usage-patterns?days=7');
-            const data = await response.json();
-
-            if (data.error) {
-                throw new Error(data.error);
-            }
-
-            updateUsagePatterns(data);
-        } catch (error) {
-            console.error('Error loading usage patterns:', error);
-        }
-    }
-
-    async function loadNetworkTrends(days = 7) {
-        try {
-            const response = await fetch(`/api/analytics/network-trends?days=${days}`);
-            const data = await response.json();
-
-            if (data.error) {
-                throw new Error(data.error);
-            }
-
-            updateNetworkTrends(data);
-        } catch (error) {
-            console.error('Error loading network trends:', error);
-        }
-    }
-
-    function updateHealthScoreDisplay(data) {
-        const scoreElement = document.getElementById('health-score-value');
-        const circleElement = document.getElementById('health-score-circle');
-        const statusElement = document.getElementById('health-status');
-
-        // Animate score counting up
-        animateNumber(scoreElement, 0, data.health_score, 1000);
-
-        // Update circle color
-        circleElement.style.borderColor = data.status_color;
-        scoreElement.style.color = data.status_color;
-
-        // Update status
-        statusElement.innerHTML = `
-            <i class="bi bi-circle-fill me-2" style="color: ${data.status_color}"></i>
-            Network Status: ${data.status.charAt(0).toUpperCase() + data.status.slice(1)}
-        `;
-
-        // Update metrics
-        document.getElementById('devices-up-count').textContent =
-            `${data.metrics.devices_up}/${data.metrics.total_devices}`;
-        document.getElementById('avg-response-time').textContent =
-            `${data.metrics.avg_response_time}ms`;
-        document.getElementById('success-rate').textContent =
-            `${data.metrics.success_rate}%`;
-        document.getElementById('total-devices-count').textContent =
-            data.metrics.total_devices;
-
-        // Update recommendations
-        const recommendationsElement = document.getElementById('health-recommendations');
-        if (data.recommendations && data.recommendations.length > 0) {
-            recommendationsElement.innerHTML = data.recommendations
-                .map(rec => `<div class="small mb-1">${rec}</div>`)
-                .join('');
-        } else {
-            recommendationsElement.innerHTML = '<div class="small text-muted">No recommendations at this time.</div>';
-        }
-    }
-
-    function updateMobileSummary(data) {
-        // Update mobile overview summary
-        const mobileHealthScore = document.getElementById('mobile-health-score');
-        const mobileDevicesUp = document.getElementById('mobile-devices-up');
-        const mobileAlerts = document.getElementById('mobile-alerts');
-
-        if (mobileHealthScore) {
-            mobileHealthScore.textContent = Math.round(data.health_score || 0);
-            mobileHealthScore.style.color = data.status_color || '#6c757d';
-        }
-
-        if (mobileDevicesUp) {
-            mobileDevicesUp.textContent = data.metrics.devices_up || '--';
-            mobileDevicesUp.style.color = data.metrics.devices_up > 0 ? '#28a745' : '#dc3545';
-        }
-
-        if (mobileAlerts) {
-            const alertCount = data.metrics.active_alerts || 0;
-            mobileAlerts.textContent = alertCount;
-            mobileAlerts.style.color = alertCount === 0 ? '#28a745' : '#dc3545';
-        }
-    }
-
-    function updateActionableInsights(data) {
-        const insightsCard = document.getElementById('insights-card');
-        const insightsContainer = document.getElementById('actionable-insights');
-
-        if (!data || !data.metrics) return;
-
-        let insights = [];
-        const metrics = data.metrics;
-        const healthScore = data.health_score || 0;
-
-        // Generate contextual insights based on data
-        if (healthScore < 70) {
-            insights.push({
-                type: 'warning',
-                icon: '⚠️',
-                title: 'Network Health Needs Attention',
-                description: `Your network health score is ${Math.round(healthScore)}. Consider checking device connectivity and network infrastructure.`,
-                action: 'View device details to identify problematic devices'
-            });
-        }
-
-        if (metrics.success_rate < 95) {
-            insights.push({
-                type: 'info',
-                icon: '📡',
-                title: 'Connectivity Issues Detected',
-                description: `Success rate is ${metrics.success_rate}%. Some devices may have intermittent connectivity problems.`,
-                action: 'Check the Performance tab for trends and patterns'
-            });
-        }
-
-        if (metrics.avg_response_time > 100) {
-            insights.push({
-                type: 'tip',
-                icon: '🐌',
-                title: 'High Response Times',
-                description: `Average response time is ${metrics.avg_response_time}ms. Your network may be experiencing congestion.`,
-                action: 'Check bandwidth usage or consider QoS settings'
-            });
-        }
-
-        if (metrics.active_alerts > 0) {
-            insights.push({
-                type: 'urgent',
-                icon: '🚨',
-                title: 'Active Alerts',
-                description: `You have ${metrics.active_alerts} active alert${metrics.active_alerts > 1 ? 's' : ''} requiring attention.`,
-                action: 'Visit the Alerts page to review and resolve issues'
-            });
-        }
-
-        // Good performance insights
-        if (healthScore >= 90 && metrics.active_alerts === 0) {
-            insights.push({
-                type: 'success',
-                icon: '✅',
-                title: 'Excellent Network Performance',
-                description: `Your network is performing excellently with a ${Math.round(healthScore)} health score and no active issues.`,
-                action: 'Continue regular monitoring to maintain this performance'
-            });
-        }
-
-        if (insights.length > 0) {
-            const insightsHTML = insights.map(insight => `
-                <div class="col-md-6 mb-3">
-                    <div class="d-flex">
-                        <div class="me-3">
-                            <div class="h4 mb-0">${insight.icon}</div>
-                        </div>
-                        <div class="flex-grow-1">
-                            <h6 class="mb-1">${escapeHtml(insight.title)}</h6>
-                            <p class="small text-muted mb-1">${escapeHtml(insight.description)}</p>
-                            <div class="small">
-                                <i class="bi bi-arrow-right text-primary"></i>
-                                <span class="text-primary">${escapeHtml(insight.action)}</span>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            `).join('');
-
-            insightsContainer.innerHTML = insightsHTML;
-            insightsCard.style.display = 'block';
-        } else {
-            insightsCard.style.display = 'none';
-        }
-    }
-
-    function updateDeviceInsights(data) {
-        // Most reliable devices
-        const reliableElement = document.getElementById('most-reliable-devices');
-        if (data.most_reliable && data.most_reliable.length > 0) {
-            reliableElement.innerHTML = data.most_reliable.slice(0, 3).map((device, index) => `
-                <div class="device-list-item">
-                    <span>${index + 1}. ${escapeHtml(device.name)}</span>
-                    <span class="badge bg-success">${escapeHtml(device.uptime)}%</span>
-                </div>
-            `).join('');
-        } else {
-            reliableElement.innerHTML = '<div class="small text-muted">No data available</div>';
-        }
-
-        // Fastest devices
-        const fastestElement = document.getElementById('fastest-devices');
-        if (data.fastest_devices && data.fastest_devices.length > 0) {
-            fastestElement.innerHTML = data.fastest_devices.slice(0, 3).map((device, index) => `
-                <div class="device-list-item">
-                    <span>${index + 1}. ${escapeHtml(device.name)}</span>
-                    <span class="badge bg-info">${escapeHtml(device.response_time)}ms</span>
-                </div>
-            `).join('');
-        } else {
-            fastestElement.innerHTML = '<div class="small text-muted">No data available</div>';
-        }
-
-        // Update fun facts
-        if (data.most_reliable && data.most_reliable.length > 0) {
-            document.getElementById('network-champion').textContent = data.most_reliable[0].name;
-        }
-
-        if (data.fastest_devices && data.fastest_devices.length > 0) {
-            document.getElementById('speed-demon').textContent = data.fastest_devices[0].name;
-        }
-
-        // Device types chart
-        if (data.device_types && data.device_types.length > 0) {
-            updateDeviceTypesChart(data.device_types);
-        }
-    }
-
-    function updateUsagePatterns(data) {
-        // Update hourly pattern chart
-        if (data.hourly_patterns && data.hourly_patterns.length > 0) {
-            updateHourlyPatternChart(data.hourly_patterns);
-        }
-
-        // Update insights
-        if (data.insights) {
-            document.getElementById('peak-hour').textContent = data.insights.peak_hour;
-            document.getElementById('quiet-hour').textContent = data.insights.quiet_hour;
-            document.getElementById('total-data-points').textContent =
-                data.insights.total_data_points.toLocaleString();
-            document.getElementById('peak-activity-time').textContent = data.insights.peak_hour;
-            document.getElementById('total-pings').textContent =
-                data.insights.total_data_points.toLocaleString() + ' pings';
-        }
-    }
-
-    function updateNetworkTrends(data) {
-        // Update trend indicators
-        const responseTrend = document.getElementById('response-trend');
-        const reliabilityTrend = document.getElementById('reliability-trend');
-
-        const trendIcons = {
-            'improving': '📈 Improving',
-            'degrading': '📉 Degrading',
-            'stable': '➡️ Stable',
-            'insufficient_data': '❓ Insufficient Data'
-        };
-
-        const trendColors = {
-            'improving': 'text-success',
-            'degrading': 'text-danger',
-            'stable': 'text-info',
-            'insufficient_data': 'text-muted'
-        };
-
-        if (data.analysis) {
-            responseTrend.textContent = trendIcons[data.analysis.response_trend] || data.analysis.response_trend;
-            responseTrend.className = `fw-bold ${trendColors[data.analysis.response_trend] || ''}`;
-
-            reliabilityTrend.textContent = trendIcons[data.analysis.reliability_trend] || data.analysis.reliability_trend;
-            reliabilityTrend.className = `fw-bold ${trendColors[data.analysis.reliability_trend] || ''}`;
-        }
-
-        // Update trends chart
-        if (data.trend_data && data.trend_data.length > 0) {
-            updateTrendsChart(data.trend_data);
-        }
-    }
-
-    function updateDeviceTypesChart(deviceTypes) {
-        chartRedraws.deviceTypes = () => updateDeviceTypesChart(deviceTypes);
-        const ctx = document.getElementById('device-types-canvas').getContext('2d');
-
-        if (deviceTypesChart) {
-            deviceTypesChart.destroy();
-        }
-
-        deviceTypesChart = new Chart(ctx, {
-            type: 'doughnut',
-            data: {
-                labels: deviceTypes.map(d => d.type),
-                datasets: [{
-                    data: deviceTypes.map(d => d.count),
-                    backgroundColor: [
-                        'rgba(59, 130, 246, 0.8)',
-                        'rgba(34, 197, 94, 0.8)',
-                        'rgba(245, 158, 11, 0.8)',
-                        'rgba(239, 68, 68, 0.8)',
-                        'rgba(168, 85, 247, 0.8)',
-                        'rgba(236, 72, 153, 0.8)'
-                    ]
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                plugins: {
-                    legend: {
-                        position: 'bottom',
-                        labels: {
-                            color: chartColors().text,
-                            usePointStyle: true
-                        }
-                    }
-                }
-            }
-        });
-    }
-
-    function updateHourlyPatternChart(hourlyData) {
-        chartRedraws.hourly = () => updateHourlyPatternChart(hourlyData);
-        const ctx = document.getElementById('hourly-pattern-chart').getContext('2d');
-
-        if (hourlyChart) {
-            hourlyChart.destroy();
-        }
-
-        hourlyChart = new Chart(ctx, {
+    function chart(id, oldChart, labels, datasets, yTitle, secondAxis) {
+        if (oldChart) oldChart.destroy();
+        const canvas = document.getElementById(id);
+        const hasData = typeof Chart !== 'undefined' && datasets.some(series => series.data.some(Number.isFinite));
+        canvas.parentElement.hidden = !hasData;
+        if (!hasData) return null;
+        const colors = chartColors();
+        const axis = {ticks: {color: colors.text}, grid: {color: colors.grid}};
+        const scaleTitle = label => ({display: true, text: label, color: colors.text});
+        return new Chart(canvas, {
             type: 'line',
-            data: {
-                labels: hourlyData.map(d => d.hour),
-                datasets: [{
-                    label: 'Activity Level',
-                    data: hourlyData.map(d => d.total_pings),
-                    borderColor: 'rgba(59, 130, 246, 0.8)',
-                    backgroundColor: 'rgba(59, 130, 246, 0.1)',
-                    fill: true,
-                    tension: 0.4
-                }]
-            },
+            data: {labels, datasets: datasets.map((series, i) => ({
+                borderColor: i ? colors.second : colors.first,
+                backgroundColor: i ? colors.second : colors.first,
+                pointRadius: 2, tension: .12, ...series,
+            }))},
             options: {
-                responsive: true,
-                maintainAspectRatio: false,
+                responsive: true, maintainAspectRatio: false, animation: false,
+                plugins: {legend: {labels: {color: colors.text}}},
                 scales: {
-                    y: {
-                        beginAtZero: true,
-                        title: {
-                            display: true,
-                            text: 'Ping Count',
-                            color: chartColors().text
-                        },
-                        ticks: { color: chartColors().ticks },
-                        grid: { color: chartColors().grid }
-                    },
-                    x: {
-                        title: {
-                            display: true,
-                            text: 'Hour of Day',
-                            color: chartColors().text
-                        },
-                        ticks: { color: chartColors().ticks },
-                        grid: { color: chartColors().grid }
-                    }
+                    x: axis, y: {...axis, beginAtZero: true, title: scaleTitle(yTitle)},
+                    ...(secondAxis && {success: {...axis, position: 'right', min: 0, max: 100, title: scaleTitle('Success (%)')}}),
                 },
-                plugins: {
-                    legend: {
-                        display: false
-                    }
-                }
-            }
+            },
         });
     }
 
-    function updateTrendsChart(trendData) {
-        chartRedraws.trends = () => updateTrendsChart(trendData);
-        const ctx = document.getElementById('trends-chart').getContext('2d');
-
-        if (trendsChart) {
-            trendsChart.destroy();
-        }
-
-        trendsChart = new Chart(ctx, {
-            type: 'line',
-            data: {
-                labels: trendData.map(d => d.date),
-                datasets: [
-                    {
-                        label: 'Avg Response Time (ms)',
-                        data: trendData.map(d => d.avg_response_time),
-                        borderColor: 'rgba(239, 68, 68, 0.8)',
-                        backgroundColor: 'rgba(239, 68, 68, 0.1)',
-                        yAxisID: 'y',
-                        tension: 0.4
-                    },
-                    {
-                        label: 'Success Rate (%)',
-                        data: trendData.map(d => d.success_rate),
-                        borderColor: 'rgba(34, 197, 94, 0.8)',
-                        backgroundColor: 'rgba(34, 197, 94, 0.1)',
-                        yAxisID: 'y1',
-                        tension: 0.4
-                    }
-                ]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                interaction: {
-                    mode: 'index',
-                    intersect: false,
-                },
-                scales: {
-                    x: {
-                        display: true,
-                        title: {
-                            display: true,
-                            text: 'Date',
-                            color: chartColors().text
-                        },
-                        ticks: { color: chartColors().ticks },
-                        grid: { color: chartColors().grid }
-                    },
-                    y: {
-                        type: 'linear',
-                        display: true,
-                        position: 'left',
-                        title: {
-                            display: true,
-                            text: 'Response Time (ms)',
-                            color: chartColors().text
-                        },
-                        ticks: { color: chartColors().ticks },
-                        grid: { color: chartColors().grid }
-                    },
-                    y1: {
-                        type: 'linear',
-                        display: true,
-                        position: 'right',
-                        title: {
-                            display: true,
-                            text: 'Success Rate (%)',
-                            color: chartColors().text
-                        },
-                        ticks: { color: chartColors().ticks },
-                        grid: {
-                            drawOnChartArea: false,
-                        },
-                    }
-                },
-                plugins: {
-                    legend: {
-                        labels: {
-                            color: chartColors().text
-                        }
-                    }
-                }
-            }
-        });
-    }
-
-    function animateNumber(element, start, end, duration) {
-        const startTime = performance.now();
-
-        function update(currentTime) {
-            const elapsed = currentTime - startTime;
-            const progress = Math.min(elapsed / duration, 1);
-
-            const current = start + (end - start) * progress;
-            element.textContent = Math.round(current);
-
-            if (progress < 1) {
-                requestAnimationFrame(update);
-            }
-        }
-
-        requestAnimationFrame(update);
-    }
-
-    function showLoadingState() {
-        // Show loading placeholders
-        document.getElementById('health-score-value').textContent = '--';
-        document.getElementById('health-status').textContent = 'Loading...';
-    }
-
-    // Bandwidth tab: host interface counters (services/bandwidth_monitor.py); per-device bandwidth is not measurable
-    async function loadBandwidthAnalytics(hours = 24) {
-        try {
-            // Load bandwidth summary and timeline data
-            const [summaryResponse, timelineResponse, devicesResponse] = await Promise.all([
-                fetch(`/api/monitoring/bandwidth/summary?hours=${hours}`),
-                fetch(`/api/monitoring/bandwidth/timeline?hours=${hours}&interval=hour`),
-                fetch(`/api/monitoring/bandwidth/devices?hours=${hours}&limit=10`)
-            ]);
-
-            const summaryData = await summaryResponse.json();
-            const timelineData = await timelineResponse.json();
-            const devicesData = await devicesResponse.json();
-
-            if (summaryData.error || timelineData.error || devicesData.error) {
-                throw new Error(summaryData.error || timelineData.error || devicesData.error);
-            }
-
-            updateBandwidthSummary(summaryData);
-            updateBandwidthChart(timelineData);
-            updateBandwidthConsumers(devicesData);
-
-        } catch (error) {
-            console.error('Error loading bandwidth analytics:', error);
-            // Show fallback UI with dummy data or no data message
-            updateBandwidthSummaryFallback();
-            updateBandwidthConsumersFallback();
-        }
-    }
-
-    function updateBandwidthSummary(data) {
-        document.getElementById('total-bandwidth').textContent =
-            formatBandwidthValue(data.current_bandwidth?.current_total_mbps || 0);
-        document.getElementById('peak-bandwidth').textContent =
-            formatBandwidthValue(data.peak_bandwidth?.peak_total_mbps || 0);
-        document.getElementById('avg-bandwidth').textContent =
-            formatBandwidthValue(data.average_bandwidth?.avg_total_mbps || 0);
-        document.getElementById('total-data').textContent =
-            formatDataUsage(data.total_data?.total_gb || 0);
-    }
-
-    function updateBandwidthSummaryFallback() {
-        document.getElementById('total-bandwidth').textContent = 'N/A';
-        document.getElementById('peak-bandwidth').textContent = 'N/A';
-        document.getElementById('avg-bandwidth').textContent = 'N/A';
-        document.getElementById('total-data').textContent = 'N/A';
-    }
-
-    function updateBandwidthChart(data) {
-        chartRedraws.bandwidth = () => updateBandwidthChart(data);
-        const ctx = document.getElementById('bandwidth-chart').getContext('2d');
-
-        if (bandwidthChart) {
-            bandwidthChart.destroy();
-        }
-
-        const timeline = data.timeline || [];
-        const labels = timeline.map(item => new Date(item.timestamp).toLocaleString());
-        const inData = timeline.map(item => item.avg_bandwidth_in_mbps || 0);
-        const outData = timeline.map(item => item.avg_bandwidth_out_mbps || 0);
-
-        bandwidthChart = new Chart(ctx, {
-            type: 'line',
-            data: {
-                labels: labels,
-                datasets: [{
-                    label: 'Download (Mbps)',
-                    data: inData,
-                    borderColor: 'rgba(34, 197, 94, 0.8)',
-                    backgroundColor: 'rgba(34, 197, 94, 0.1)',
-                    tension: 0.4,
-                    fill: true
-                }, {
-                    label: 'Upload (Mbps)',
-                    data: outData,
-                    borderColor: 'rgba(239, 68, 68, 0.8)',
-                    backgroundColor: 'rgba(239, 68, 68, 0.1)',
-                    tension: 0.4,
-                    fill: true
-                }]
-            },
-            options: {
-                responsive: true,
-                maintainAspectRatio: false,
-                scales: {
-                    y: {
-                        beginAtZero: true,
-                        title: {
-                            display: true,
-                            text: 'Bandwidth (Mbps)',
-                            color: chartColors().text
-                        },
-                        ticks: { color: chartColors().ticks },
-                        grid: { color: chartColors().grid }
-                    },
-                    x: {
-                        title: {
-                            display: true,
-                            text: 'Time',
-                            color: chartColors().text
-                        },
-                        ticks: { color: chartColors().ticks },
-                        grid: { color: chartColors().grid }
-                    }
-                },
-                plugins: {
-                    legend: {
-                        position: 'top',
-                        labels: {
-                            color: chartColors().text
-                        }
-                    },
-                    title: {
-                        display: true,
-                        text: 'Network Bandwidth Usage Over Time',
-                        color: chartColors().text
-                    }
-                }
-            }
-        });
-    }
-
-    function updateBandwidthConsumers(data) {
-        const container = document.getElementById('bandwidth-consumers');
-        const devices = data.devices || [];
-
-        if (devices.length === 0) {
-            container.innerHTML = '<div class="text-center py-3 text-muted">No bandwidth data available</div>';
+    function table(id, rows, columns, empty = 'No samples in this range.') {
+        const body = document.getElementById(id);
+        body.replaceChildren();
+        if (!rows.length) {
+            const cell = body.insertRow().insertCell();
+            cell.colSpan = columns;
+            cell.textContent = empty;
             return;
         }
-
-        const html = devices.map((device, index) => {
-            const totalGB = device.bandwidth_stats?.total_gb || 0;
-            const avgMbps = device.bandwidth_stats?.avg_total_mbps || 0;
-            const peakMbps = device.bandwidth_stats?.peak_total_mbps || 0;
-
-            return `
-                <div class="bandwidth-consumer-item ${index < devices.length - 1 ? 'border-bottom' : ''}">
-                    <div class="row align-items-center">
-                        <div class="col-md-4">
-                            <div class="d-flex align-items-center">
-                                <div class="me-3">
-                                    <span class="badge bg-primary">${index + 1}</span>
-                                </div>
-                                <div>
-                                    <div class="fw-bold">${escapeHtml(device.device_name)}</div>
-                                    <div class="small text-muted">${escapeHtml(device.ip_address)}</div>
-                                </div>
-                            </div>
-                        </div>
-                        <div class="col-md-2">
-                            <div class="text-center">
-                                <div class="fw-bold">${totalGB.toFixed(2)} GB</div>
-                                <div class="small text-muted">Total Data</div>
-                            </div>
-                        </div>
-                        <div class="col-md-3">
-                            <div class="text-center">
-                                <div class="fw-bold">${formatBandwidthValue(avgMbps)}</div>
-                                <div class="small text-muted">Avg Bandwidth</div>
-                            </div>
-                        </div>
-                        <div class="col-md-3">
-                            <div class="text-center">
-                                <div class="fw-bold">${formatBandwidthValue(peakMbps)}</div>
-                                <div class="small text-muted">Peak Bandwidth</div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            `;
-        }).join('');
-
-        container.innerHTML = html;
+        for (const values of rows) {
+            const row = body.insertRow();
+            for (const value of values) row.insertCell().textContent = value;
+        }
     }
 
-    function updateBandwidthConsumersFallback() {
-        const container = document.getElementById('bandwidth-consumers');
-        container.innerHTML = '<div class="text-center py-3 text-muted">Bandwidth monitoring data will appear here once available</div>';
+    function list(id, items, countUnit) {
+        const container = document.getElementById(id);
+        container.replaceChildren(...items.map(([label, href, metric]) => {
+            const item = document.createElement('li');
+            if (href) {
+                const link = document.createElement('a');
+                link.className = 'trends-link';
+                link.href = href;
+                link.textContent = label;
+                item.append(link);
+            } else item.textContent = label;
+            if (metric) item.append(` · ${number(metric.value, countUnit)}`);
+            return item;
+        }));
     }
 
-    function formatBandwidthValue(mbps) {
-        if (!mbps || mbps === 0) return '0 Mbps';
-        if (mbps < 0.1) return '<0.1 Mbps';
-        if (mbps < 1) return (mbps * 1000).toFixed(0) + ' Kbps';
-        if (mbps < 10) return mbps.toFixed(1) + ' Mbps';
-        return mbps.toFixed(0) + ' Mbps';
+    const timeLabel = stamp => stamp.replace('T', ' ').slice(0, 16);
+    const render = {
+        overview(data) {
+            const {metrics} = data;
+            const sampled = metrics?.total_pings > 0;
+            text('health-score-value', sampled ? number(data.health_score, ' / 100') : 'Not enough data');
+            text('trends-online', metrics ? `${metrics.devices_up} of ${metrics.total_devices}` : 'No monitored devices');
+            text('trends-success', sampled ? number(metrics.success_rate, '%') : '—');
+            text('trends-latency', metrics?.successful_pings ? number(metrics.avg_response_time, ' ms') : '—');
+            text('network-facts', sampled ? `${number(metrics.successful_pings)} replies out of ${number(metrics.total_pings)} pings.`
+                : 'No eligible measurements in the selected window.');
+            const insights = [];
+            if (metrics?.active_alerts) insights.push([`Review ${metrics.active_alerts} active alerts`, '/alerts']);
+            if (sampled && metrics.success_rate < 90) {
+                insights.push([`Only ${number(metrics.success_rate, '%')} of sampled pings got a reply. Check which devices missed the most.`, '#devices']);
+            }
+            if (metrics?.successful_pings && metrics.avg_response_time > 200) {
+                insights.push([`Average reply time was ${number(metrics.avg_response_time, ' ms')}. See when replies slowed.`, '#performance']);
+            }
+            list('trends-insights', insights.length ? insights : [[sampled ? 'No follow-up suggested by these measurements.'
+                : 'Wait for monitoring samples or select a longer time range.']]);
+        },
+        performance([data, coverage]) {
+            const hourly = data.granularity === 'hour';
+            const series = data.trend_data;
+            const labels = series.map(row => hourly ? timeLabel(row.timestamp) : row.date);
+            text('trends-performance-note', series.length ? `${number(data.analysis.data_points)} pings · ${hourly ? 'Hourly' : 'Daily'} buckets in UTC. Gaps indicate no measurements.`
+                : 'No performance samples in the selected range.');
+            trendsChart = chart('trends-chart', trendsChart, labels, [
+                {label: 'Average reply', data: series.map(row => row.avg_response_time)},
+                {label: 'Ping success', data: series.map(row => row.success_rate), yAxisID: 'success'},
+            ], 'Reply time (ms)', true);
+            table('trends-performance-rows', series.map((row, i) => [
+                labels[i], number(row.avg_response_time, ' ms'), number(row.success_rate, '%'), number(row.total_pings),
+            ]), 4);
+
+            const comparisons = [
+                ['Reply time', data.analysis.response_trend],
+                ['Ping success', data.analysis.reliability_trend],
+            ].filter(([, direction]) => direction !== 'insufficient_data');
+            const comparison = document.getElementById('trends-comparison');
+            comparison.hidden = !comparisons.length;
+            if (comparisons.length) {
+                comparison.textContent = 'Comparing the two most recent complete UTC weeks. ' +
+                    comparisons.map(([label, direction]) => `${label} is ${direction}.`).join(' ');
+            }
+
+            const total = coverage.insights.total_data_points;
+            const hours = total ? coverage.hourly_patterns : [];
+            text('trends-coverage-note', total ? `${number(total)} pings grouped by UTC hour. These counts show monitoring activity.`
+                : 'No probe coverage in the selected range.');
+            coverageChart = chart('hourly-pattern-chart', coverageChart, hours.map(row => row.hour), [
+                {label: 'Pings sent', data: hours.map(row => row.total_pings)},
+            ], 'Pings');
+            table('trends-coverage-rows', hours.map(row => [
+                row.hour, number(row.total_pings), number(row.success_rate, '%'),
+            ]), 3);
+            table('trends-weekday-rows', (total ? coverage.weekly_patterns : []).map(row => [
+                row.day, number(row.total_pings), number(row.success_rate, '%'),
+            ]), 3);
+        },
+        devices(data) {
+            text('trends-device-note', `${data.summary.sampled_devices} of ${data.summary.total_monitored} monitored devices have samples in the selected range.`);
+            for (const field of ['most_reliable', 'least_reliable', 'fastest_devices', 'slowest_devices']) {
+                const latency = field.endsWith('_devices');
+                const items = data[field].map(device => [
+                    device.name, `/device/${Number(device.id)}`, {value: latency ? device.response_time : device.uptime},
+                ]);
+                list(`trends-${field}`, items.length ? items : [['No sampled devices.']], latency ? ' ms' : '%');
+            }
+            table('trends-type-rows', data.device_types.map(row => [
+                row.type, number(row.count), number(row.avg_uptime, '%'),
+            ]), 3, 'No monitored devices.');
+        },
+        bandwidth([summary, data, ranking]) {
+            const measured = summary.statistics.total_measurements > 0;
+            const actual = summary.period_hours;
+            const period = actual < 48 ? `${actual} hours` : `${actual / 24} days`;
+            text('trends-bandwidth-note', `Last ${period} · Host network interfaces · Hourly rates are averages of interface samples.${
+                actual < Number(range.value) ? ' Bandwidth ranges are limited to 7 days.' : ''
+            }${measured ? '' : ' No interface samples in this range.'}`);
+            text('trends-bytes-in', measured ? number(summary.total_data.total_gb_in, ' GiB') : '—');
+            text('trends-bytes-out', measured ? number(summary.total_data.total_gb_out, ' GiB') : '—');
+            text('trends-interface-count', measured ? number(summary.statistics.active_interfaces) : '—');
+            const labels = data.timeline.map(row => timeLabel(row.timestamp));
+            bandwidthChart = chart('bandwidth-chart', bandwidthChart, labels, [
+                {label: 'Receive', data: data.timeline.map(row => row.avg_bandwidth_in_mbps)},
+                {label: 'Send', data: data.timeline.map(row => row.avg_bandwidth_out_mbps)},
+            ], 'Throughput (Mbps)');
+            table('trends-bandwidth-rows', data.timeline.map((row, i) => [
+                labels[i], number(row.avg_bandwidth_in_mbps, ' Mbps'), number(row.avg_bandwidth_out_mbps, ' Mbps'),
+            ]), 3);
+            table('trends-interface-rows', ranking.devices.map(device => [
+                device.interface, number(device.bandwidth_stats.total_gb_in, ' GiB'),
+                number(device.bandwidth_stats.total_gb_out, ' GiB'), number(device.bandwidth_stats.measurement_count),
+            ]), 4);
+        },
+    };
+
+    const get = (path, hours, params = {}) => apiRequest(`/api/${path}?${new URLSearchParams({hours, ...params})}`);
+    const load = {
+        overview: hours => get('analytics/network-health-score', hours).catch(error => {
+            if (error.status === 404) return {};
+            throw error;
+        }),
+        performance: hours => Promise.all([
+            get('analytics/network-trends', hours), get('analytics/usage-patterns', hours),
+        ]),
+        devices: hours => get('analytics/device-insights', hours),
+        bandwidth: hours => {
+            const windowHours = Math.min(hours, 168);
+            return Promise.all([
+                get('monitoring/bandwidth/summary', windowHours),
+                get('monitoring/bandwidth/timeline', windowHours, {interval: 'hour'}),
+                get('monitoring/bandwidth/devices', windowHours, {limit: 10}),
+            ]);
+        },
+    };
+
+    async function refresh(reload = false) {
+        const view = activeView();
+        const hours = Number(range.value);
+        const key = `${view}:${hours}`;
+        const panel = document.getElementById(`${view}-panel`);
+        const version = ++requestVersion;
+        currentData = null;
+        for (const other of document.querySelectorAll('.tab-pane')) other.removeAttribute('aria-busy');
+        panel.setAttribute('aria-busy', 'true');
+        panel.style.visibility = 'hidden';
+        status.textContent = 'Loading trends…';
+        try {
+            const data = !reload && cache.has(key) ? cache.get(key) : await load[view](hours);
+            if (version !== requestVersion) return;
+            cache.set(key, data);
+            render[view](data);
+            currentData = data;
+            panel.style.visibility = '';
+            status.textContent = '';
+        } catch {
+            if (version === requestVersion) status.textContent = 'Couldn’t load this view. Reload data to try again.';
+        } finally {
+            if (version === requestVersion) panel.removeAttribute('aria-busy');
+        }
     }
 
-    function formatDataUsage(gb) {
-        if (!gb || gb === 0) return '0 GB';
-        if (gb < 0.01) return '<0.01 GB';
-        if (gb < 1) return (gb * 1024).toFixed(0) + ' MB';
-        return gb.toFixed(2) + ' GB';
+    function saveView() {
+        const url = new URL(location.href);
+        url.searchParams.set('hours', range.value);
+        url.hash = activeView() === 'overview' ? '' : activeView();
+        history.replaceState(null, '', url);
     }
 
+    function showHashView() {
+        const target = tabs.find(tab => tab.id === `${location.hash.slice(1)}-tab`);
+        if (target && !target.classList.contains('active')) {
+            bootstrap.Tab.getOrCreateInstance(target).show();
+        } else refresh();
+    }
+
+    for (const tab of tabs) tab.addEventListener('shown.bs.tab', () => {
+        saveView();
+        refresh();
+    });
+    document.getElementById('refresh-analytics').addEventListener('click', () => refresh(true));
+    range.addEventListener('change', () => {
+        saveView();
+        refresh();
+    });
+    window.addEventListener('hashchange', showHashView);
+    new MutationObserver(() => {
+        if (currentData) render[activeView()](currentData);
+    }).observe(document.documentElement, {attributes: true, attributeFilter: ['data-bs-theme']});
+    showHashView();
+});
 </script>
 {% endblock %}

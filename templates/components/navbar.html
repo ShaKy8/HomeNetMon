@@ -1,125 +1,61 @@
-<!-- Standardized Navigation Component -->
-{# The expanded row needs about 1010 px; expanding from lg (992 px) pushed every page sideways until 1010 #}
-<nav class="navbar navbar-expand-xl navbar-dark" style="background-color: #17a2b8;">
-    <div class="container-fluid">
-        <a class="navbar-brand d-flex align-items-center" href="/about">
-            <img src="{{ url_for('static', filename='images/shaky8-navbar.jpg') }}?v=20250830" alt="SHAKY8" height="32" width="32" class="me-2 rounded">
-            HomeNetMon
-        </a>
-
-        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
-            <span class="navbar-toggler-icon"></span>
+<header class="hnm-topbar">
+    <a class="hnm-brand" href="{{ url_for('dashboard') }}">
+        <span class="hnm-mark" aria-hidden="true">H</span>
+        HomeNetMon
+    </a>
+    <form class="hnm-search" id="global-search-form" action="{{ url_for('devices') }}" role="search">
+        <input class="form-control" type="search" id="global-search" name="search"
+               placeholder="Search devices" aria-label="Search devices">
+        <button class="hnm-icon-button" type="submit" id="search-btn" aria-label="Search">
+            <i class="bi bi-search" aria-hidden="true"></i>
         </button>
-
-        <div class="collapse navbar-collapse" id="navbarNav">
-            <ul class="navbar-nav me-auto">
-                <li class="nav-item">
-                    <a class="nav-link{% if request.endpoint == 'dashboard' %} active{% endif %}" href="{{ url_for('dashboard') }}">
-                        <i class="bi bi-speedometer2"></i> Dashboard
-                    </a>
-                </li>
-                <li class="nav-item">
-                    <a class="nav-link{% if request.endpoint == 'alerts' %} active{% endif %}" href="{{ url_for('alerts') }}">
-                        <i class="bi bi-exclamation-triangle"></i> Alerts
-                        <span id="alert-count-badge" class="badge bg-danger ms-1" style="display: none;">0</span>
-                    </a>
-                </li>
-                <li class="nav-item">
-                    <a class="nav-link{% if request.endpoint == 'analytics' %} active{% endif %}" href="{{ url_for('analytics') }}">
-                        <i class="bi bi-graph-up"></i> Analytics
-                    </a>
-                </li>
-                <li class="nav-item">
-                    <a class="nav-link{% if request.endpoint == 'network_map' %} active{% endif %}" href="{{ url_for('network_map') }}">
-                        <i class="bi bi-diagram-3"></i> Network Map
-                    </a>
-                </li>
-                <li class="nav-item">
-                    <a class="nav-link{% if request.endpoint == 'security' %} active{% endif %}" href="{{ url_for('security') }}">
-                        <i class="bi bi-shield-check"></i> Security
-                    </a>
-                </li>
-                <li class="nav-item">
-                    <a class="nav-link{% if request.endpoint == 'settings' %} active{% endif %}" href="{{ url_for('settings') }}">
-                        <i class="bi bi-gear"></i> Settings
-                    </a>
-                </li>
-            </ul>
-
-            <!-- Global Search -->
-            <form class="d-flex me-auto" style="max-width: 300px;">
-                <div class="input-group">
-                    <input class="form-control" type="search" id="global-search"
-                           placeholder="Search devices..." aria-label="Search">
-                    <button class="btn btn-outline-light" type="button" id="search-btn" aria-label="Search">
-                        <i class="bi bi-search"></i>
-                    </button>
-                </div>
-            </form>
-
-            <ul class="navbar-nav">
-                <li class="nav-item me-2">
-                    <a class="btn btn-outline-light btn-sm" href="{{ url_for('about') }}" title="About HomeNetMon" aria-label="About HomeNetMon">
-                        <i class="bi bi-info-circle"></i>
-                    </a>
-                </li>
-                <li class="nav-item me-3">
-                    <button class="btn btn-outline-light btn-sm" id="shortcuts-help-btn" title="Keyboard Shortcuts (?)" aria-label="Keyboard shortcuts">
-                        <i class="bi bi-question-circle"></i>
-                    </button>
-                </li>
-                <li class="nav-item me-3">
-                    <div class="d-flex align-items-center">
-                        <i class="bi bi-sun-fill text-warning me-2"></i>
-                        <label class="theme-toggle">
-                            <input type="checkbox" id="theme-toggle" aria-label="Toggle dark mode">
-                            <span class="theme-slider"></span>
-                        </label>
-                        <i class="bi bi-moon-fill text-info ms-2"></i>
-                    </div>
-                </li>
-                <li class="nav-item">
-                    <span class="navbar-text">
-                        <span id="connection-status" class="badge bg-success">
-                            <i class="bi bi-wifi"></i> Connected
-                        </span>
-                    </span>
-                </li>
-            </ul>
-        </div>
+    </form>
+    <div class="hnm-utilities">
+        <span id="connection-status" class="hnm-connection" role="status">Connecting…</span>
+        <button class="hnm-icon-button" type="button" id="theme-toggle" aria-label="Dark mode" aria-pressed="false">
+            <i class="bi bi-moon" aria-hidden="true"></i>
+        </button>
+        <button class="hnm-icon-button" type="button" id="shortcuts-help-btn" aria-label="Keyboard shortcuts"
+                data-bs-toggle="modal" data-bs-target="#keyboardShortcutsModal">
+            <i class="bi bi-question-circle" aria-hidden="true"></i>
+        </button>
     </div>
+</header>
+
+<nav class="hnm-sidebar" aria-label="Main navigation">
+    {% for endpoint, label, icon in [
+        ('dashboard', 'Overview', 'speedometer2'),
+        ('devices', 'Devices', 'pc-display'),
+        ('alerts', 'Alerts', 'bell'),
+        ('analytics', 'Trends', 'graph-up'),
+        ('network_map', 'Network map', 'diagram-3'),
+        ('security', 'Security', 'shield-check'),
+        ('settings', 'Settings', 'gear'),
+        ('about', 'System', 'hdd-network'),
+    ] %}
+        <a class="hnm-nav-link" href="{{ url_for(endpoint) }}"{% if request.endpoint == endpoint %} aria-current="page"{% endif %}>
+            <i class="bi bi-{{ icon }}" aria-hidden="true"></i>
+            <span>{{ label }}</span>
+            {% if endpoint == 'alerts' %}<span id="alert-count-badge" class="hnm-alert-badge" hidden></span>{% endif %}
+        </a>
+    {% endfor %}
 </nav>
 
-<!-- Keyboard Shortcuts Modal -->
 <div class="modal fade" id="keyboardShortcutsModal" tabindex="-1" aria-labelledby="keyboardShortcutsModalLabel" aria-hidden="true">
     <div class="modal-dialog">
         <div class="modal-content">
             <div class="modal-header">
-                <h5 class="modal-title" id="keyboardShortcutsModalLabel">
-                    <i class="bi bi-keyboard"></i> Keyboard Shortcuts
-                </h5>
+                <h5 class="modal-title" id="keyboardShortcutsModalLabel">Keyboard shortcuts</h5>
                 <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
             </div>
             <div class="modal-body">
                 <div class="table-responsive">
                     <table class="table table-sm">
                         <tbody>
-                            <tr>
-                                <td><kbd>/</kbd></td>
-                                <td>Focus search</td>
-                            </tr>
-                            <tr>
-                                <td><kbd>Ctrl</kbd> + <kbd>R</kbd></td>
-                                <td>Refresh dashboard</td>
-                            </tr>
-                            <tr>
-                                <td><kbd>Ctrl</kbd> + <kbd>N</kbd></td>
-                                <td>Scan network</td>
-                            </tr>
-                            <tr>
-                                <td><kbd>Escape</kbd></td>
-                                <td>Clear search</td>
-                            </tr>
+                            <tr><td><kbd>/</kbd></td><td>Focus search</td></tr>
+                            <tr><td><kbd>Ctrl</kbd> + <kbd>R</kbd></td><td>Refresh overview</td></tr>
+                            <tr><td><kbd>Ctrl</kbd> + <kbd>N</kbd></td><td>Discover devices</td></tr>
+                            <tr><td><kbd>Escape</kbd></td><td>Clear search</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -131,240 +67,114 @@
     </div>
 </div>
 
-<style>
-/* Theme Toggle Styles */
-.theme-toggle {
-    position: relative;
-    display: inline-block;
-    width: 44px;
-    height: 24px;
-}
-
-.theme-toggle input {
-    opacity: 0;
-    width: 0;
-    height: 0;
-}
-
-.theme-slider {
-    position: absolute;
-    cursor: pointer;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background-color: rgba(255, 255, 255, 0.2);
-    border-radius: 24px;
-    transition: 0.3s;
-}
-
-.theme-slider:before {
-    position: absolute;
-    content: "";
-    height: 18px;
-    width: 18px;
-    left: 3px;
-    bottom: 3px;
-    background-color: white;
-    border-radius: 50%;
-    transition: 0.3s;
-}
-
-input:checked + .theme-slider {
-    background-color: rgba(59, 130, 246, 0.3);
-}
-
-input:checked + .theme-slider:before {
-    transform: translateX(20px);
-}
-
-/* Active nav item styling */
-.nav-link.active {
-    background-color: rgba(255, 255, 255, 0.1) !important;
-    border-radius: 0.375rem;
-}
-
-/* Responsive adjustments */
-@media (max-width: 768px) {
-    .navbar-nav .nav-link {
-        padding: 0.75rem 1rem;
-    }
-
-    .theme-toggle {
-        width: 36px;
-        height: 20px;
-    }
-
-    .theme-slider:before {
-        height: 14px;
-        width: 14px;
-        left: 3px;
-        bottom: 3px;
-    }
-
-    input:checked + .theme-slider:before {
-        transform: translateX(16px);
-    }
-}
-</style>
-
 <script>
-// Initialize navbar functionality
 document.addEventListener('DOMContentLoaded', function() {
-    // (Theme handling lives in the IIFE at the bottom of this file.)
-
-    // Global search functionality
     const searchInput = document.getElementById('global-search');
-    const searchBtn = document.getElementById('search-btn');
-
-    function performSearch() {
+    document.getElementById('global-search-form').addEventListener('submit', function(e) {
         const query = searchInput.value.trim();
-        const dashboardSearch = document.getElementById('device-search');
-        if (dashboardSearch) {
-            // Already on the dashboard: filter in place.
-            dashboardSearch.value = query;
-            dashboardSearch.dispatchEvent(new Event('input', { bubbles: true }));
-            return;
-        }
-        if (query) {
-            window.location.href = `/?search=${encodeURIComponent(query)}`;
-        }
-    }
-
-    searchBtn.addEventListener('click', performSearch);
-    searchInput.addEventListener('keypress', function(e) {
-        if (e.key === 'Enter') {
+        const deviceSearch = document.getElementById('device-search');
+        if (deviceSearch) {
             e.preventDefault();
-            performSearch();
+            deviceSearch.value = query;
+            deviceSearch.dispatchEvent(new Event('input', { bubbles: true }));
+            deviceSearch.focus();
+        } else if (!query) {
+            e.preventDefault();
+        } else {
+            searchInput.value = query;
         }
     });
 
-    // Keyboard shortcuts help
-    document.getElementById('shortcuts-help-btn').addEventListener('click', function() {
-        const modal = new bootstrap.Modal(document.getElementById('keyboardShortcutsModal'));
-        modal.show();
-    });
-
-    // Alerts badge: load once, then follow the alerts room instead of polling
-    loadActiveAlertsCount();
-    if (typeof window.liveSocket === 'function') {
-        try {
-            const socket = window.liveSocket();
-            const subscribe = () => socket.emit('subscribe_to_updates', { types: ['alerts'] });
-            socket.on('connect', subscribe);
-            if (socket.connected) subscribe();
-            socket.on('alert_update', () => loadActiveAlertsCount());
-        } catch (error) {
-            console.warn('Live alert badge unavailable:', error);
-        }
+    const toggle = document.getElementById('theme-toggle');
+    const root = document.documentElement;
+    function updateThemeButton() {
+        const dark = root.dataset.bsTheme === 'dark';
+        toggle.setAttribute('aria-pressed', String(dark));
+        toggle.firstElementChild.className = dark ? 'bi bi-sun' : 'bi bi-moon';
     }
+    updateThemeButton();
+    toggle.addEventListener('click', function() {
+        const next = root.dataset.bsTheme === 'dark' ? 'light' : 'dark';
+        root.dataset.bsTheme = next;
+        updateThemeButton();
+        try {
+            localStorage.setItem('homenetmon-theme', next);
+        } catch {
+            // The theme still applies to the active page.
+        }
+    });
+
+    loadActiveAlertsCount();
+    const socket = window.liveSocket();
+    if (!socket) {
+        updateConnectionStatus(false);
+        return;
+    }
+    function connected() {
+        updateConnectionStatus(true);
+        socket.emit('subscribe_to_updates', { types: ['alerts'] });
+    }
+    socket.on('connect', connected);
+    socket.on('connect_error', () => updateConnectionStatus(false));
+    socket.on('disconnect', () => updateConnectionStatus(false));
+    socket.on('alert_update', () => loadActiveAlertsCount());
+    if (socket.connected) connected();
 });
 
-// One Socket.IO connection per page, shared by the navbar badge, the dashboard, the alerts
-// page and the device page (each subscribes to the rooms it needs).
+// Keep one connection shared with the page.
 window.liveSocket = function() {
     if (typeof io === 'undefined') return null;
     if (!window.__liveSocket) window.__liveSocket = io();
     return window.__liveSocket;
 };
 
-// Load active alerts count for navbar badge
 async function loadActiveAlertsCount() {
     try {
         const response = await fetch('/api/monitoring/alerts?status=active&hours=0&per_page=1');
         const data = await response.json();
-
-        const count = (data.pagination && data.pagination.total) || 0;
+        const count = data.pagination?.total || 0;
         const badge = document.getElementById('alert-count-badge');
-
-        if (count > 0) {
-            badge.textContent = count;
-            badge.style.display = 'inline';
-        } else {
-            badge.style.display = 'none';
-        }
+        badge.textContent = count;
+        badge.hidden = count === 0;
+        badge.title = `${count} active alerts`;
     } catch (error) {
         console.error('Error loading alerts count:', error);
     }
 }
 
-// Connection status update
 function updateConnectionStatus(connected) {
-    const statusElement = document.getElementById('connection-status');
-    if (statusElement) {
-        if (connected) {
-            statusElement.innerHTML = '<i class="bi bi-wifi"></i> Connected';
-            statusElement.className = 'badge bg-success';
-        } else {
-            statusElement.innerHTML = '<i class="bi bi-wifi-off"></i> Disconnected';
-            statusElement.className = 'badge bg-danger';
-        }
-    }
+    const status = document.getElementById('connection-status');
+    const state = connected ? 'live' : 'unavailable';
+    if (!status || status.dataset.state === state) return;
+    status.dataset.state = state;
+    status.textContent = connected ? 'Live updates' : 'Live updates unavailable';
 }
 
-// Global keyboard shortcuts
 document.addEventListener('keydown', function(e) {
-    // Focus search on '/' -- but never steal the key from a field the user is typing in
-    // (CIDR ranges and URLs contain slashes).
+    const searchInput = document.getElementById('global-search');
     const typing = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' ||
                                 e.target.tagName === 'SELECT' || e.target.isContentEditable);
     if (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
-        document.getElementById('global-search').focus();
+        searchInput.focus();
     }
 
-    // Ctrl+R reloads the device list, Ctrl+N starts a scan (dashboard only)
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !typing) {
-        if (e.key.toLowerCase() === 'r' && typeof loadDevices === 'function') {
+        if (e.key.toLowerCase() === 'r' && typeof reloadDashboard === 'function') {
             e.preventDefault();
-            loadDevices();
+            reloadDashboard();
             return;
         }
-        if (e.key.toLowerCase() === 'n' && typeof scanNetwork === 'function') {
+        if (e.key.toLowerCase() === 'n' && document.getElementById('scan-network') && typeof scanNetwork === 'function') {
             e.preventDefault();
             scanNetwork();
             return;
         }
     }
 
-    // Clear search on 'Escape' key
-    if (e.key === 'Escape') {
-        const searchInput = document.getElementById('global-search');
-        if (searchInput === document.activeElement) {
-            searchInput.value = '';
-            searchInput.blur();
-        }
+    if (e.key === 'Escape' && searchInput === document.activeElement) {
+        searchInput.value = '';
+        searchInput.blur();
     }
 });
-
-// Dark mode toggle. CSS variants under [data-bs-theme="dark"] are already
-// defined in base_beautiful.html; we just flip the attribute on <html> and
-// persist the user's choice across reloads.
-(function() {
-    const root = document.documentElement;
-    const toggle = document.getElementById('theme-toggle');
-    // Migrate the older 'theme' key (a second implementation used it and won on load).
-    if (!localStorage.getItem('homenetmon-theme') && localStorage.getItem('theme')) {
-        localStorage.setItem('homenetmon-theme', localStorage.getItem('theme'));
-    }
-    localStorage.removeItem('theme');
-    const stored = localStorage.getItem('homenetmon-theme');
-    const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-    const initialTheme = stored || (prefersDark ? 'dark' : 'light');
-
-    function applyTheme(theme) {
-        root.setAttribute('data-bs-theme', theme);
-        if (toggle) toggle.checked = (theme === 'dark');
-    }
-
-    applyTheme(initialTheme);
-
-    if (toggle) {
-        toggle.addEventListener('change', function() {
-            const next = toggle.checked ? 'dark' : 'light';
-            localStorage.setItem('homenetmon-theme', next);
-            applyTheme(next);
-        });
-    }
-})();
 </script>

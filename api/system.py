@@ -72,6 +72,7 @@ def health_check():
             'retention': retention.status(),
             # Informational only (never changes the status code): the outside watchdog's last check.
             'watchdog': watchdog_status.read(),
+            'watchdog_stale_after_s': watchdog_status.STALE_AFTER_SECONDS,
         }
         status_code = 200 if thread_status['healthy'] else 503
         return jsonify(body), status_code

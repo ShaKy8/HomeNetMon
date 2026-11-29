@@ -3,7 +3,7 @@
 // playwright.config.js requires BASE_URL (or CI) to keep the target explicit.
 const { test, expect } = require('@playwright/test');
 
-const PAGES = ['/', '/alerts', '/analytics', '/network-map', '/security', '/settings', '/about'];
+const PAGES = ['/', '/devices', '/alerts', '/analytics', '/network-map', '/security', '/settings', '/about'];
 
 async function firstDeviceId(request) {
   const res = await request.get('/api/devices');
@@ -48,52 +48,133 @@ test.describe('Pages render without script errors', () => {
 });
 
 test.describe('Dashboard', () => {
-  for (const finishBeforeResponse of [false, true]) {
-    const order = finishBeforeResponse ? 'before' : 'after';
-    test(`scan results stay visible when completion arrives ${order} the response`, async ({ page }) => {
-      const elements = ['scan-status', 'scan-progress-container', 'scan-progress-bar', 'scan-progress-percentage',
-        'scan-phase-text', 'devices-found', 'new-devices', 'scan-duration', 'eta-time'];
-      await page.setContent('<button id="scan-network">Scan Network</button>' +
-        elements.map((id) => `<div id="${id}" class="hidden"></div>`).join(''));
-      await page.addScriptTag({ path: require('node:path').join(__dirname, 'static/js/dashboard-page.js') });
-
-      const reloads = await page.evaluate(async (finishEarly) => {
-        const handlers = {};
-        let reloads = 0;
-        const finish = () => {
-          handlers.scan_progress({ progress: 100, devices_found: 4, new_devices: 2 });
-          handlers.scan_completed({ devices_found: 4 });
-        };
-        Object.assign(window, {
-          liveSocket: () => ({ on: (event, handler) => { handlers[event] = handler; } }),
-          debounce: (handler) => handler,
-          showToast: () => {},
-          loadDevices: () => { reloads++; },
-          fetch: async () => {
-            handlers.scan_started();
-            if (finishEarly) finish();
-            return new Response('{"success":true}');
-          },
-        });
-        window['initializeSocket']();
-        await window['scanNetwork']();
-        if (!finishEarly) finish();
-        return reloads;
-      }, finishBeforeResponse);
-
-      expect(reloads).toBe(1);
-      await expect(page.locator('#devices-found')).toHaveText('4');
-      await expect(page.locator('#new-devices')).toHaveText('2');
-      await expect(page.locator('#scan-network')).toBeEnabled();
+  test('overview health stays usable without fetching inventory or external assets', async ({ page }) => {
+    const now = new Date().toISOString();
+    let inventoryRequests = 0;
+    const external = [];
+    await page.route('https://**', route => {
+      external.push(route.request().url());
+      return route.abort();
     });
-  }
+    await page.route('**/api/devices', route => {
+      inventoryRequests++;
+      return route.fulfill({json: {devices: []}});
+    });
+    await page.route('**/api/monitoring/summary', route => route.fulfill({json: {
+      devices_up: 1, monitored_devices: 2, critical_devices: 2, critical_devices_up: 1, active_alerts: 1,
+      critical_attention: [{id: 7, name: '<Lab server>', last_seen: null}], timestamp: now,
+    }}));
+    await page.route('**/api/monitoring/wan?hours=1', route => route.fulfill({json: {
+      last_check: now, check_interval: 60, gateway: {up: true}, internet: {up: false},
+    }}));
+    await page.route('**/api/system/health', route => route.fulfill({json: {threads: {}, status: 'healthy'}}));
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto('/', {waitUntil: 'domcontentloaded'});
+    await expect(page.locator('#hero-internet')).toHaveText('Unreachable');
+    await expect(page.locator('#overview-gateway')).toHaveText('Reachable');
+    await expect(page.locator('#overview-critical')).toHaveText('1 of 2 online');
+    await expect(page.locator('#overview-monitor')).toHaveText('Healthy');
+    await expect(page.getByRole('link', {name: '<Lab server>', exact: true})).toHaveAttribute('href', '/device/7');
+    await expect(page.getByRole('link', {name: 'Internet check failed'})).toBeVisible();
+    expect(errors).toEqual([]);
+    expect(external).toEqual([]);
+    expect(inventoryRequests).toBe(0);
+  });
 
-  test('hero tiles are populated from the summary API', async ({ page }) => {
+  test('discovery status survives navigation and shows the final server result', async ({ page }) => {
+    const now = new Date();
+    const starting = new Date(now.getTime() - 15 * 60 * 1000).toISOString();
+    const stamp = now.toISOString();
+    let scan = null;
+    let available = true;
+    let starts = 0;
+    await page.route('**/api/devices/scan-status', route => available ? route.fulfill({json: {
+      timestamp: stamp, scan, scan_in_progress: scan?.status === 'running',
+    }}) : route.fulfill({status: 503, json: {}}));
+    await page.route('**/api/devices/scan-now', route => {
+      expect(route.request().method()).toBe('POST');
+      starts++;
+      scan = {
+        scan_id: 42, status: 'running', phase: 'sweep', phase_label: 'Sweeping the network',
+        started_at: starting, updated_at: starting, finished_at: null, devices_found: 0, new_devices: 0,
+      };
+      return route.fulfill({json: {success: true, scan}});
+    });
+
     await page.goto('/');
-    await expect(page.locator('#hero-total-devices')).not.toHaveText('--', { timeout: 15000 });
-    await expect(page.locator('#hero-devices-online')).not.toHaveText('--');
-    await expect(page.locator('#hero-internet')).toBeVisible();
-    await expect(page.locator('#add-device')).toBeVisible();
+    await page.getByRole('button', {name: 'Discover devices'}).click();
+    await expect(page.locator('#scan-phase-text')).toHaveText('Sweeping the network');
+    await expect(page.locator('#scan-duration')).toContainText('15 min');
+    available = false;
+    await page.evaluate(() => window['checkScanStatus']());
+    await expect(page.locator('#scan-phase-text')).toHaveText('Sweeping the network');
+    await expect(page.locator('#scan-status')).toContainText('last known state');
+    available = true;
+    await page.goto('/alerts');
+    await page.goto('/');
+    await expect(page.getByRole('button', {name: 'Discovery running'})).toBeDisabled();
+    await expect(page.locator('#scan-results')).toBeHidden();
+
+    scan = {...scan, status: 'completed', phase: 'done', updated_at: stamp, finished_at: stamp, devices_found: 43, new_devices: 2};
+    await page.reload();
+    await expect(page.locator('#scan-phase-text')).toHaveText('Discovery complete');
+    await expect(page.locator('#scan-results')).toBeVisible();
+    await expect(page.locator('#devices-found')).toHaveText('43');
+    await expect(page.locator('#new-devices')).toHaveText('2');
+    await expect(page.getByRole('button', {name: 'Discover devices'})).toBeEnabled();
+    expect(starts).toBe(1);
+  });
+
+  test('reload data sends no probe', async ({ page }) => {
+    const apiWrites = [];
+    page.on('request', request => {
+      if (request.method() !== 'GET' && new URL(request.url()).pathname.startsWith('/api/')) {
+        apiWrites.push(request.url());
+      }
+    });
+    await page.goto('/');
+    const reloaded = page.waitForRequest(request => request.url().endsWith('/api/monitoring/summary'));
+    await page.getByRole('button', {name: 'Reload data'}).click();
+    await reloaded;
+    expect(apiWrites).toEqual([]);
+  });
+
+  test('device inventory searches across monitoring states and previews only matching changes', async ({ page }) => {
+    const now = new Date().toISOString();
+    const old = new Date(Date.now() - 180 * 86400000).toISOString();
+    const records = [
+      {id: 91, display_name: 'Garden camera', ip_address: '192.168.1.91', device_type: 'camera', status: 'up', is_monitored: true, last_seen: now},
+      {id: 92, display_name: 'Old printer', ip_address: '192.168.1.92', device_type: 'printer', status: 'down', is_monitored: false, last_seen: old},
+      {id: 93, display_name: 'Desk computer', ip_address: '192.168.1.93', device_type: 'computer', status: 'up', is_monitored: true, last_seen: now},
+    ];
+    const writes = [];
+    await page.route('**/api/devices', route => route.fulfill({json: {devices: records}}));
+    await page.route('**/api/devices/bulk-update', route => {
+      writes.push(route.request().postDataJSON());
+      return route.fulfill({json: {message: 'Updated'}});
+    });
+    await page.goto('/devices?search=printer');
+    await expect(page.getByRole('link', {name: 'Old printer', exact: true})).toHaveAttribute('href', '/device/92');
+    await expect(page.getByRole('link', {name: 'Garden camera', exact: true})).toHaveCount(0);
+    await page.locator('#status-filter').selectOption('down');
+    await expect(page.locator('#device-count')).toHaveText('0');
+    await page.locator('#status-filter').selectOption('unmonitored');
+    await page.locator('#monitoring-scope').selectOption('older');
+    await expect(page.locator('#device-count')).toHaveText('1');
+    await page.locator('#toggle-advanced').click();
+    let prompt = '';
+    page.once('dialog', dialog => { prompt = dialog.message(); return dialog.dismiss(); });
+    await page.locator('#bulk-enable').click();
+    expect(prompt).toMatch(/1 device matching these filters/);
+    expect(writes).toEqual([]);
+    page.once('dialog', dialog => dialog.accept());
+    await page.locator('#bulk-enable').click();
+    await expect.poll(() => writes).toEqual([{device_ids: [92], is_monitored: true}]);
+    await page.getByRole('button', {name: 'Grid view'}).click();
+    const device = page.locator('a.device-card').filter({hasText: 'Old printer'});
+    await expect(device).toContainText('Not monitored');
+    await expect(device).toHaveAttribute('href', '/device/92');
   });
 
   test('navigation links point at live pages', async ({ page }) => {
@@ -105,6 +186,38 @@ test.describe('Dashboard', () => {
 });
 
 test.describe('Alerts page', () => {
+  test('exact alerts and device return links preserve context', async ({ page }) => {
+    const alert = {
+      id: 11, device_id: 42, device_name: 'Example router', alert_type: 'wan_down',
+      title: 'Internet check failed', message: 'The gateway answered', severity: 'critical',
+      created_at: '2025-01-01T00:00:00Z', resolved: true,
+    };
+    await page.route('**/api/monitoring/alerts?*', route => {
+      const query = new URL(route.request().url()).searchParams;
+      const exact = query.get('alert_id');
+      const alerts = exact === '11' || query.get('device_id') === '42' ? [alert] : [];
+      return route.fulfill({json: {alerts, pagination: {page: 1, pages: 1, total: alerts.length}}});
+    });
+
+    await page.goto('/alerts?device_id=42&status=resolved&hours=720&severity=critical&q=router');
+    await expect(page.getByRole('link', {name: 'Internet check failed'})).toHaveAttribute('href', '/alerts?alert_id=11&device_id=42');
+    await expect(page.locator('#ack-all-btn')).toBeDisabled();
+    await expect(page.locator('#global-alert-delete')).toBeHidden();
+    await page.getByRole('link', {name: 'Example router', exact: true}).click();
+    await page.getByRole('link', {name: 'Back to alerts'}).click();
+    await expect(page.locator('#search-input')).toHaveValue('router');
+    await expect(page.locator('#status-filter')).toHaveValue('resolved');
+    await expect(page.locator('#time-filter')).toHaveValue('720');
+    await expect(page.locator('#severity-filter')).toHaveValue('critical');
+    await page.getByRole('link', {name: 'Internet check failed'}).click();
+    await expect(page.getByText('Linked alert', {exact: true})).toBeVisible();
+    await expect(page.getByText('The gateway answered')).toBeVisible();
+
+    await page.goto('/alerts?alert_id=99&alert_type_prefix=security_');
+    await expect(page.getByText('This alert is no longer available')).toBeVisible();
+    await expect(page.getByRole('link', {name: 'Open Security'})).toHaveAttribute('href', '/security');
+  });
+
   test('offers every severity and status and shows the count facets', async ({ page }) => {
     await page.goto('/alerts');
     for (const sev of ['critical', 'high', 'warning', 'medium', 'low', 'info']) {
@@ -114,6 +227,45 @@ test.describe('Alerts page', () => {
       await expect(page.locator(`#status-filter option[value="${status}"]`)).toHaveCount(1);
     }
     await expect(page.locator('#alerts-facets')).not.toBeEmpty({ timeout: 15000 });
+  });
+});
+
+test.describe('Redesigned workspaces', () => {
+  test('Trends preserves the selected range and labels the host bandwidth cap', async ({ page }) => {
+    await page.goto('/analytics?hours=720#bandwidth');
+    await expect(page.locator('#analytics-range')).toHaveValue('720');
+    await expect(page.locator('#trends-bandwidth-note')).toContainText('limited to 7 days');
+    await page.getByRole('tab', {name: 'Performance'}).click();
+    await expect(page).toHaveURL(/hours=720#performance/);
+    await expect(page.locator('#analytics-range')).toHaveValue('720');
+    await page.getByRole('tab', {name: 'Host bandwidth'}).click();
+    await expect(page.locator('#trends-bandwidth-note')).toContainText('Host network interfaces');
+  });
+
+  test('Security distinguishes unscanned coverage from zero observed ports', async ({ page }) => {
+    await page.route('**/api/security/network-overview?**', route => route.fulfill({json: {
+      network_overview: {
+        total_devices: 3, scanned_devices: 0, total_open_ports: 0, open_findings: 1,
+        high_risk_devices: 1, last_completed_at: null, devices: [],
+      },
+    }}));
+    await page.goto('/security');
+    await expect(page.locator('#security-coverage-note')).toContainText('No completed device scans');
+    await expect(page.locator('#devices-scanned')).toHaveText('0 / 3');
+    await expect(page.locator('#total-open-ports')).toHaveText('—');
+    await expect(page.locator('#security-open-findings')).toHaveText('1');
+  });
+
+  test('System shows degraded health returned with HTTP 503', async ({ page }) => {
+    await page.route('**/api/system/health', route => route.fulfill({status: 503, json: {
+      success: false, status: 'degraded', stale_threads: ['DeviceMonitor'],
+      threads: {DeviceMonitor: {alive: true, stale: true, last_heartbeat_ago_s: 3600}},
+      retention: {}, watchdog: {installed: false},
+    }}));
+    await page.goto('/about');
+    await expect(page.locator('#thread-health-summary')).toContainText('1 of 1 services need attention');
+    await expect(page.getByText('DeviceMonitor', {exact: true})).toBeVisible();
+    await expect(page.locator('#thread-health-summary')).not.toContainText('Could not load');
   });
 });
 
@@ -163,8 +315,7 @@ test.describe('2.9.0 UI fixes', () => {
   });
 
   test('needs-attention switch shows inline editors', async ({ page }) => {
-    await page.goto('/');
-    await page.locator('#toggle-advanced').click();
+    await page.goto('/devices');
     await page.locator('#needs-attention').check();
     await page.waitForTimeout(1000);
     await expect(page.locator('#devices-table-view')).toBeVisible();

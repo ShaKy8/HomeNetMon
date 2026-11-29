@@ -64,12 +64,21 @@ def summarize() -> dict:
     total = Device.query.count()
     monitored = monitored_devices()
     threshold = datetime.utcnow() - timedelta(seconds=DEVICE_DOWN_AFTER_SECONDS)
-    up = sum(1 for d in monitored if d.last_seen and d.last_seen >= threshold)
+    seen = {d.id for d in monitored if d.last_seen and d.last_seen >= threshold}
+    critical = [d for d in monitored if d.is_critical]
+    critical_attention = [
+        {'id': d.id, 'name': d.display_name,
+         'last_seen': d.last_seen.isoformat() + 'Z' if d.last_seen else None}
+        for d in critical if d.id not in seen
+    ]
     return {
         'total_devices': total,
         'monitored_devices': len(monitored),
-        'devices_up': up,
-        'devices_down': len(monitored) - up,
+        'devices_up': len(seen),
+        'devices_down': len(monitored) - len(seen),
+        'critical_devices': len(critical),
+        'critical_devices_up': len(critical) - len(critical_attention),
+        'critical_attention': critical_attention,
         'devices_unknown': total - len(monitored),
         'active_alerts': Alert.query.filter_by(resolved=False).count(),
         'network_range': current_network_range(),

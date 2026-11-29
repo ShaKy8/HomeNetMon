@@ -79,6 +79,8 @@ def test_a_scan_cut_short_by_the_stop_records_nothing(scanner, app):
         scanner.scan_network()
     assert process.call_count == 0 and notify.call_count == 0
     assert scanner.is_scanning is False
+    assert scanner.scan_status()['status'] == 'interrupted'
+    assert scanner.scan_status()['devices_processed'] is None
 
 
 def test_without_a_stop_a_scan_after_an_nmap_failure_still_uses_arp(scanner, app, monkeypatch):
@@ -91,3 +93,8 @@ def test_without_a_stop_a_scan_after_an_nmap_failure_still_uses_arp(scanner, app
          patch.object(scanner, '_emit_scan_progress'):
         scanner.scan_network()
     assert process.call_count == 1 and notify.call_count == 1
+    status = scanner.scan_status()
+    assert status['status'] == 'partial'
+    assert status['source'] == 'automatic'
+    assert status['devices_found'] == 1 and status['devices_processed'] == 1
+    assert status['finished_at'].endswith('Z')

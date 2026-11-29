@@ -120,7 +120,7 @@ def get_general_device_insights():
         devices_with_uptime = []
         fastest_devices = []
         for device in devices:
-            uptime = batch_data['uptime_percentages'].get(device.id, 0)
+            uptime = batch_data['uptime_percentages'].get(device.id)
             devices_with_uptime.append({
                 'id': device.id,
                 'name': device.display_name,
@@ -140,37 +140,36 @@ def get_general_device_insights():
                 })
 
         # Sort by uptime
-        most_reliable = sorted(devices_with_uptime, key=lambda x: x['uptime'], reverse=True)[:5]
-        least_reliable = sorted(devices_with_uptime, key=lambda x: x['uptime'])[:5]
+        sampled = [device for device in devices_with_uptime if device['uptime'] is not None]
+        most_reliable = sorted(sampled, key=lambda x: x['uptime'], reverse=True)[:5]
+        least_reliable = sorted(sampled, key=lambda x: x['uptime'])[:5]
 
         # Device type analysis
-        type_stats = defaultdict(lambda: {'count': 0, 'avg_uptime': 0, 'total_uptime': 0})
+        type_stats = defaultdict(lambda: {'count': 0, 'uptimes': []})
         for device_data in devices_with_uptime:
             device_type = device_data['type'] or 'Unknown'
             type_stats[device_type]['count'] += 1
-            type_stats[device_type]['total_uptime'] += device_data['uptime']
-
-        # Calculate average uptime per type
-        for type_name, stats in type_stats.items():
-            stats['avg_uptime'] = round(stats['total_uptime'] / stats['count'], 1)
+            if device_data['uptime'] is not None:
+                type_stats[device_type]['uptimes'].append(device_data['uptime'])
 
         # Convert to list for JSON
         device_types = [
             {
                 'type': type_name,
                 'count': stats['count'],
-                'avg_uptime': stats['avg_uptime']
+                'avg_uptime': round(statistics.mean(stats['uptimes']), 1) if stats['uptimes'] else None
             }
             for type_name, stats in type_stats.items()
         ]
-        device_types.sort(key=lambda x: x['avg_uptime'], reverse=True)
+        device_types.sort(key=lambda x: x['type'])
 
         # Sort response times
         fastest_devices.sort(key=lambda x: x['response_time'])
         fastest_top5 = fastest_devices[:5]
-        slowest_top5 = fastest_devices[-5:] if len(fastest_devices) >= 5 else []
+        slowest_top5 = fastest_devices[-5:][::-1]
 
         return jsonify({
+            'hours': hours,
             'most_reliable': most_reliable,
             'least_reliable': least_reliable,
             'device_types': device_types,
@@ -178,7 +177,8 @@ def get_general_device_insights():
             'slowest_devices': slowest_top5,
             'summary': {
                 'total_monitored': len(devices_with_uptime),
-                'avg_network_uptime': round(statistics.mean([d['uptime'] for d in devices_with_uptime]) if devices_with_uptime else 0, 1),
+                'sampled_devices': len(sampled),
+                'avg_network_uptime': round(statistics.mean([d['uptime'] for d in sampled]), 1) if sampled else None,
                 'device_type_count': len(device_types)
             }
         })
@@ -191,150 +191,169 @@ def get_general_device_insights():
 def get_usage_patterns():
     """Analyze device usage patterns over time"""
     try:
-        days = request.args.get('days', default=7, type=int)
-        cutoff = datetime.utcnow() - timedelta(days=days)
-
-        # Hourly activity pattern
-        hourly_activity = defaultdict(lambda: {'total_pings': 0, 'successful_pings': 0})
-
-        # Get monitoring data grouped by hour
-        monitoring_data = MonitoringData.query.filter(
+        hours = _window_hours(default=168)
+        cutoff = datetime.utcnow() - timedelta(hours=hours)
+        hourly = [[0, 0] for _ in range(24)]
+        daily = defaultdict(lambda: {'samples': 0, 'successes': 0, 'latency_sum': 0})
+        rows = db.session.query(MonitoringData.timestamp, MonitoringData.response_time).filter(
             MonitoringData.timestamp >= cutoff
-        ).all()
+        ).yield_per(1000)
 
-        for data in monitoring_data:
-            hour = data.timestamp.hour
-            hourly_activity[hour]['total_pings'] += 1
-            if data.response_time is not None:
-                hourly_activity[hour]['successful_pings'] += 1
+        for timestamp, response_time in rows:
+            activity = hourly[timestamp.hour]
+            activity[0] += 1
+            day = daily[timestamp.strftime('%Y-%m-%d')]
+            day['samples'] += 1
+            if response_time is not None:
+                activity[1] += 1
+                day['successes'] += 1
+                day['latency_sum'] += response_time
 
-        # Convert to chart data
-        hourly_chart = []
-        for hour in range(24):
-            activity = hourly_activity[hour]
-            success_rate = (activity['successful_pings'] / activity['total_pings'] * 100) if activity['total_pings'] > 0 else 0
-            hourly_chart.append({
-                'hour': f"{hour:02d}:00",
-                'total_pings': activity['total_pings'],
-                'success_rate': round(success_rate, 1)
-            })
+        hourly_chart = [{
+            'hour': f'{hour:02d}:00',
+            'total_pings': samples,
+            'success_rate': round(successes / samples * 100, 1) if samples else None,
+        } for hour, (samples, successes) in enumerate(hourly)]
+        daily_chart = [{
+            'date': date,
+            'total_responses': data['samples'],
+            'avg_response_time': round(data['latency_sum'] / data['successes'], 2) if data['successes'] else None,
+        } for date, data in sorted(daily.items())]
 
-        # Daily patterns
-        daily_activity = defaultdict(lambda: {'devices_seen': 0, 'total_responses': 0, 'avg_response': 0})
+        weekdays = [[0, 0] for _ in range(7)]
+        for date, data in daily.items():
+            day = weekdays[datetime.fromisoformat(date).weekday()]
+            day[0] += data['samples']
+            day[1] += data['successes']
+        weekly_chart = [{
+            'day': day,
+            'total_pings': samples,
+            'success_rate': round(successes / samples * 100, 1) if samples else None,
+        } for day, (samples, successes) in zip(
+            ('Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'),
+            weekdays,
+            strict=True,
+        )]
 
-        # Group by day
-        for data in monitoring_data:
-            day_key = data.timestamp.strftime('%Y-%m-%d')
-            daily_activity[day_key]['total_responses'] += 1
-            if data.response_time is not None:
-                daily_activity[day_key]['avg_response'] += data.response_time
-
-        # Calculate daily averages
-        daily_chart = []
-        for day_key, activity in daily_activity.items():
-            avg_response = activity['avg_response'] / activity['total_responses'] if activity['total_responses'] > 0 else 0
-            daily_chart.append({
-                'date': day_key,
-                'total_responses': activity['total_responses'],
-                'avg_response_time': round(avg_response, 2)
-            })
-
-        daily_chart.sort(key=lambda x: x['date'])
-
-        # Peak usage analysis
-        peak_hour = max(hourly_activity.items(), key=lambda x: x[1]['total_pings'])
-        quiet_hour = min(hourly_activity.items(), key=lambda x: x[1]['total_pings'])
-
+        total = sum(samples for samples, _ in hourly)
+        peak = max(range(24), key=lambda hour: hourly[hour][0]) if total else None
+        quiet = min(range(24), key=lambda hour: hourly[hour][0]) if total else None
         return jsonify({
+            'hours': hours,
             'hourly_patterns': hourly_chart,
             'daily_trends': daily_chart,
+            'weekly_patterns': weekly_chart,
             'insights': {
-                'peak_hour': f"{peak_hour[0]:02d}:00",
-                'peak_activity': peak_hour[1]['total_pings'],
-                'quiet_hour': f"{quiet_hour[0]:02d}:00",
-                'quiet_activity': quiet_hour[1]['total_pings'],
-                'total_data_points': len(monitoring_data)
-            }
+                'peak_hour': f'{peak:02d}:00' if peak is not None else None,
+                'peak_activity': hourly[peak][0] if peak is not None else 0,
+                'quiet_hour': f'{quiet:02d}:00' if quiet is not None else None,
+                'quiet_activity': hourly[quiet][0] if quiet is not None else 0,
+                'total_data_points': total,
+            },
         })
+    except Exception:
+        logger.exception('Could not load probe coverage')
+        return jsonify({'error': 'Could not load probe coverage'}), 500
 
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+
+def _compare_periods(recent, previous, *, higher_is_better):
+    if len(recent) < 7 or len(previous) < 7:
+        return 'insufficient_data'
+    change = statistics.mean(recent) - statistics.mean(previous)
+    if change == 0:
+        return 'stable'
+    return 'improving' if (change > 0) == higher_is_better else 'degrading'
+
 
 @analytics_bp.route('/network-trends', methods=['GET'])
 @create_endpoint_limiter('relaxed')
 def get_network_trends():
     """Get network performance trends over time"""
     try:
-        days = request.args.get('days', default=30, type=int)
-        cutoff = datetime.utcnow() - timedelta(days=days)
+        hours = _window_hours(default=30 * 24)
+        now = datetime.utcnow()
+        cutoff = now - timedelta(hours=hours)
+        hourly = hours <= 24
 
-        # Daily performance metrics
-        daily_metrics = defaultdict(lambda: {
-            'response_times': [],
-            'success_count': 0,
-            'total_count': 0,
-            'unique_devices': set()
-        })
+        def empty_bucket():
+            return {'latency_sum': 0, 'successful': 0, 'samples': 0, 'devices': set()}
 
-        # Get all monitoring data for the period
-        monitoring_data = MonitoringData.query.filter(
+        buckets = defaultdict(empty_bucket)
+        rows = db.session.query(MonitoringData.timestamp, MonitoringData.response_time, MonitoringData.device_id).filter(
             MonitoringData.timestamp >= cutoff
-        ).all()
+        ).yield_per(1000)
 
-        for data in monitoring_data:
-            day_key = data.timestamp.strftime('%Y-%m-%d')
-            daily_metrics[day_key]['total_count'] += 1
-            daily_metrics[day_key]['unique_devices'].add(data.device_id)
+        for timestamp, response_time, device_id in rows:
+            key = timestamp.replace(minute=0, second=0, microsecond=0)
+            if not hourly:
+                key = key.replace(hour=0)
+            stats = buckets[key]
+            stats['samples'] += 1
+            stats['devices'].add(device_id)
+            if response_time is not None:
+                stats['successful'] += 1
+                stats['latency_sum'] += response_time
 
-            if data.response_time is not None:
-                daily_metrics[day_key]['success_count'] += 1
-                daily_metrics[day_key]['response_times'].append(data.response_time)
-
-        # Process into trend data
         trend_data = []
-        for day_key, metrics in daily_metrics.items():
-            avg_response = statistics.mean(metrics['response_times']) if metrics['response_times'] else 0
-            success_rate = (metrics['success_count'] / metrics['total_count'] * 100) if metrics['total_count'] > 0 else 0
-
+        step = timedelta(hours=1) if hourly else timedelta(days=1)
+        first = cutoff.replace(minute=0, second=0, microsecond=0)
+        if not hourly:
+            first = first.replace(hour=0)
+        point = first
+        while buckets and point <= now:
+            stats = buckets.get(point, {})
+            samples = stats.get('samples', 0)
+            successful = stats.get('successful', 0)
             trend_data.append({
-                'date': day_key,
-                'avg_response_time': round(avg_response, 2),
-                'success_rate': round(success_rate, 1),
-                'total_pings': metrics['total_count'],
-                'active_devices': len(metrics['unique_devices'])
+                'date': point.strftime('%Y-%m-%d'),
+                'timestamp': point.isoformat() + 'Z',
+                'avg_response_time': round(stats['latency_sum'] / successful, 2) if successful else None,
+                'success_rate': round(successful / samples * 100, 1) if samples else None,
+                'total_pings': samples,
+                'active_devices': len(stats.get('devices', ())),
             })
+            point += step
 
-        trend_data.sort(key=lambda x: x['date'])
+        response_trend = reliability_trend = 'insufficient_data'
+        if not hourly:
+            # Compare complete UTC days so an in-progress day's incomplete sample cannot skew a comparison.
+            today = now.date()
+            recent_start = (today - timedelta(days=7)).isoformat()
+            previous_start = (today - timedelta(days=14)).isoformat()
+            today = today.isoformat()
+            if cutoff <= datetime.fromisoformat(previous_start):
+                def values(start, end, metric):
+                    return [row[metric] for row in trend_data
+                            if start <= row['date'] < end and row[metric] is not None]
 
-        # Calculate trend direction
-        if len(trend_data) >= 2:
-            recent_avg = statistics.mean([d['avg_response_time'] for d in trend_data[-7:] if d['avg_response_time'] > 0])
-            older_avg = statistics.mean([d['avg_response_time'] for d in trend_data[-14:-7] if d['avg_response_time'] > 0])
-
-            response_trend = 'improving' if recent_avg < older_avg else 'degrading' if recent_avg > older_avg else 'stable'
-
-            recent_success = statistics.mean([d['success_rate'] for d in trend_data[-7:]])
-            older_success = statistics.mean([d['success_rate'] for d in trend_data[-14:-7]])
-
-            reliability_trend = 'improving' if recent_success > older_success else 'degrading' if recent_success < older_success else 'stable'
-        else:
-            response_trend = reliability_trend = 'insufficient_data'
+                response_trend = _compare_periods(
+                    values(recent_start, today, 'avg_response_time'),
+                    values(previous_start, recent_start, 'avg_response_time'),
+                    higher_is_better=False,
+                )
+                reliability_trend = _compare_periods(
+                    values(recent_start, today, 'success_rate'),
+                    values(previous_start, recent_start, 'success_rate'),
+                    higher_is_better=True,
+                )
 
         return jsonify({
+            'hours': hours,
+            'granularity': 'hour' if hourly else 'day',
             'trend_data': trend_data,
             'analysis': {
                 'response_trend': response_trend,
                 'reliability_trend': reliability_trend,
-                'data_points': len(monitoring_data),
+                'data_points': sum(row['total_pings'] for row in trend_data),
                 'date_range': {
                     'start': cutoff.strftime('%Y-%m-%d'),
-                    'end': datetime.utcnow().strftime('%Y-%m-%d')
-                }
-            }
+                    'end': now.strftime('%Y-%m-%d'),
+                },
+            },
         })
-
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+    except Exception:
+        logger.exception('Could not load network trends')
+        return jsonify({'error': 'Could not load network trends'}), 500
 
 
 # The network map (templates/topology.html) reads this; the engine keeps its own cache.
@@ -377,13 +396,13 @@ def get_topology_visualization():
                     'endpoint': 'End devices (computers, phones, IoT)'
                 },
                 'node_sizes': {
-                    'xlarge': 'Gateway/Router devices',
+                    'xlarge': 'Gateway used for reachability checks',
                     'large': 'Infrastructure devices',
                     'medium': 'Regular network devices'
                 },
                 'edge_types': {
-                    'parent_child': 'Gateway dependency relationship',
-                    'latency_peer': 'Devices with similar response patterns',
+                    'parent_child': 'Inferred gateway dependency',
+                    'latency_peer': 'Inferred from similar probe response times',
                     'subnet_gateway': 'Subnet gateway relationship'
                 }
             }

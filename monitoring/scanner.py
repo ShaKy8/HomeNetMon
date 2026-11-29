@@ -26,6 +26,8 @@ class NetworkScanner:
         self._dhcp_leases = None       # cached DHCP_LEASES_FILE contents for the current scan
         self.is_running = False
         self._scan_lock = threading.Lock()
+        self._scan_status = None
+        self._sweep_failed = False
         self.scan_thread = None
         self._stop_event = threading.Event()
         self.app = app
@@ -43,14 +45,32 @@ class NetworkScanner:
     def is_scanning(self):
         return self._scan_lock.locked()
 
+    def scan_status(self):
+        """Return the active or most recent discovery scan in this worker."""
+        snapshot = self._scan_status
+        return snapshot.copy() if snapshot is not None else None
+
+    def _update_scan_status(self, **changes):
+        # Publish complete snapshots so readers never see a half-written phase change.
+        timestamp = datetime.utcnow().isoformat() + 'Z'
+        self._scan_status = {**self._scan_status, **changes, 'updated_at': timestamp}
+        return self._scan_status
+
+    def _finish_scan(self, status, label, message=None, **counts):
+        self._update_scan_status(status=status, phase='done', phase_label=label, message=message,
+                                 finished_at=datetime.utcnow().isoformat() + 'Z', **counts)
+
     def _emit_scan_event(self, event, **data):
         try:
             if hasattr(self.app, 'socketio'):
-                self.app.socketio.emit(event, {**data, 'timestamp': datetime.utcnow().isoformat() + 'Z'}, namespace='/')
+                self.app.socketio.emit(event, {**data, 'timestamp': datetime.utcnow().isoformat() + 'Z',
+                                              'scan': self.scan_status()}, namespace='/')
         except Exception as e:
             logger.error(f"Error emitting {event}: {e}")
 
-    def _emit_scan_progress(self, progress, stage, devices_found=0, new_devices=0):
+    def _emit_scan_progress(self, phase, progress, stage, devices_found=0, new_devices=0, *, devices_processed=None):
+        self._update_scan_status(phase=phase, phase_label=stage, devices_found=devices_found, new_devices=new_devices,
+                                 devices_processed=devices_processed)
         self._emit_scan_event('scan_progress', progress=progress, stage=stage,
                               devices_found=devices_found, new_devices=new_devices)
 
@@ -372,6 +392,7 @@ class NetworkScanner:
                 # SIGTERM killed nmap; python-nmap's message is the half-written XML
                 logger.info("nmap scan cut short by a stop")
                 return []
+            self._sweep_failed = True
             logger.error(f"Error during nmap scan: {e}")
 
         return devices
@@ -528,33 +549,68 @@ class NetworkScanner:
                         mac=device_info.get('mac'), services=device_info.get('services'))
 
     def scan_network(self, *, background=False):
-        """Start a scan if idle, returning False when another scan owns the scanner."""
+        """Start a scan and return its initial state, or False when the scanner is busy."""
         if not self._scan_lock.acquire(blocking=False):
             return False
+        timestamp = datetime.utcnow().isoformat() + 'Z'
+        accepted = self._scan_status = {
+            'scan_id': time.time(),
+            'status': 'running',
+            'source': 'manual' if background else 'automatic',
+            'phase': 'starting',
+            'phase_label': 'Starting discovery',
+            'started_at': timestamp,
+            'updated_at': timestamp,
+            'finished_at': None,
+            'devices_found': 0,
+            'new_devices': 0,
+            'devices_processed': None,
+            'message': None,
+        }
         if background:
             try:
                 threading.Thread(target=self._run_scan, kwargs={'manual': True},
                                  name='ManualNetworkScan', daemon=True).start()
             except BaseException:
+                self._finish_scan('failed', 'Scan failed', 'Could not start discovery.')
                 self._scan_lock.release()
                 raise
         else:
             self._run_scan()
-        return True
+        return accepted.copy()
 
     def _run_scan(self, *, manual=False):
         try:
             if self._stop_event.is_set():
+                self._finish_scan('interrupted', 'Scan interrupted', 'Discovery stopped before completion.')
                 return
             if manual:
                 self._emit_scan_event('scan_started', message='Network scan initiated')
             count = self._scan_network()
-            if manual and count is not None:
-                self._emit_scan_event('scan_completed', devices_found=count,
-                                      message='Network scan completed successfully')
+            if count is None:
+                self._finish_scan('interrupted', 'Scan interrupted', 'Discovery stopped before completion.')
+                return
+
+            new_devices = len(self._new_devices_found)
+            if self._sweep_failed:
+                status = 'partial'
+                label = 'Scan finished with partial results'
+                message = 'The network sweep failed. Results are from the neighbor table and any hosts the sweep returned.'
+            else:
+                status = 'completed'
+                label = 'Scan completed successfully!'
+                message = None
+            self._finish_scan(status, label, message, devices_found=count, new_devices=new_devices,
+                              devices_processed=count)
+            self._emit_scan_event('scan_progress', progress=100, stage=label, devices_found=count,
+                                  new_devices=new_devices)
+            if manual:
+                self._emit_scan_event('scan_completed', devices_found=count, message=label)
         except Exception:
             logger.exception("Error during network scan")
-            self._emit_scan_event('scan_error', error='Network scan failed. Check the service log for details.')
+            message = 'Network scan failed. Check the service log for details.'
+            self._finish_scan('failed', 'Scan failed', message, new_devices=0)
+            self._emit_scan_event('scan_error', error=message)
             if not manual:
                 raise
         finally:
@@ -564,12 +620,13 @@ class NetworkScanner:
         logger.info("Starting network discovery scan")
         self._mdns_budget = 40
         self._dhcp_leases = None
+        self._sweep_failed = False
 
         # Keep the initial read separate from the write transaction and the sweep.
         with self.app.app_context():
             self._devices_before_scan = {d.mac_address or d.ip_address for d in Device.query.all()}
         self._new_devices_found = []
-        self._emit_scan_progress(5, 'Initializing scan...', 0, 0)
+        self._emit_scan_progress('starting', 5, 'Initializing scan...')
 
         # Get network range from database configuration
         network_range = self.get_config_value('network_range', Config.NETWORK_RANGE)
@@ -578,19 +635,19 @@ class NetworkScanner:
         # Get devices from ARP table (faster). The ARP cache also holds
         # neighbours on other interfaces (Docker/libvirt bridges, VPNs);
         # only the configured LAN range is monitored.
-        self._emit_scan_progress(15, 'Scanning ARP table...', 0, 0)
+        self._emit_scan_progress('neighbor_table', 15, 'Checking the neighbor table')
         arp_devices = self.filter_to_network_range(self.get_arp_table(), network_range)
         logger.info(f"Found {len(arp_devices)} devices in ARP table within {network_range}")
 
         # Merge with nmap scan results
-        self._emit_scan_progress(30, 'Running network discovery (nmap)...', len(arp_devices), 0)
+        self._emit_scan_progress('sweep', 30, 'Sweeping the network', len(arp_devices))
         nmap_devices = self.nmap_scan(network_range)
         if self._stop_event.is_set():
             # request_stop: the sweep was cut short, so record and announce nothing
             logger.info("Network scan interrupted by a stop: nothing recorded")
             return
         logger.info(f"Found {len(nmap_devices)} devices with nmap scan")
-        self._emit_scan_progress(60, 'Merging scan results...', len(nmap_devices), 0)
+        self._emit_scan_progress('merge', 60, 'Merging scan results', len(nmap_devices))
 
         # Combine and deduplicate devices
         all_devices = {}
@@ -609,22 +666,27 @@ class NetworkScanner:
 
         with self.app.app_context(), db.session.begin():
             # Process each discovered device
-            self._emit_scan_progress(75, 'Processing discovered devices...', len(all_devices), 0)
+            self._emit_scan_progress('process', 75, 'Processing discovered devices', len(all_devices),
+                                     devices_processed=0)
             for i, device_info in enumerate(all_devices.values()):
                 self.process_discovered_device(device_info)
 
                 # Update progress for device processing
                 if i % 5 == 0:  # Update every 5 devices to avoid too many emissions
                     progress = 75 + (i / len(all_devices)) * 15  # From 75% to 90%
-                    self._emit_scan_progress(progress, f'Processing device {i+1}/{len(all_devices)}...',
-                                             len(all_devices), len(self._new_devices_found))
+                    self._emit_scan_progress('process', progress, 'Processing discovered devices',
+                                             len(all_devices), len(self._new_devices_found), devices_processed=i + 1)
 
-            self._emit_scan_progress(90, 'Updating database...', len(all_devices), len(self._new_devices_found))
+            self._emit_scan_progress('save', 90, 'Saving device results', len(all_devices), len(self._new_devices_found))
 
+        try:
+            from services.query_cache import invalidate_device_cache
+            invalidate_device_cache()
+        except Exception:
+            logger.exception('Could not refresh the device cache after discovery')
         logger.info(f"Network scan completed. Processed {len(all_devices)} devices")
-        self._emit_scan_progress(95, 'Finalizing results...', len(all_devices), len(self._new_devices_found))
+        self._emit_scan_progress('finalize', 95, 'Finalizing results', len(all_devices), len(self._new_devices_found))
         self._notify_scan_results(len(all_devices))
-        self._emit_scan_progress(100, 'Scan completed successfully!', len(all_devices), len(self._new_devices_found))
         return len(all_devices)
 
     def process_discovered_device(self, device_info):
@@ -895,7 +957,7 @@ class NetworkScanner:
                         except Exception as e:
                             logger.debug(f"Could not record new-device alert for {info.get('ip')}: {e}")
 
-                if NotificationPolicy.load().allows_event('scan_complete'):
+                if not self._sweep_failed and NotificationPolicy.load().allows_event('scan_complete'):
                     push_service.update_config_from_database()
                     if push_service.send_network_scan_complete(new_devices=new_device_count, total_devices=total_devices,
                                                                dashboard_url=f"{Config.BASE_URL}"):

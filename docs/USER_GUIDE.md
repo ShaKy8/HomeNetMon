@@ -1,88 +1,87 @@
 # User Guide
 
-Open `http://<server>:5000` on your LAN. There is no login. Every page updates live where it makes
-sense; the navbar badge shows the number of active alerts and turns red if the live connection drops.
+Open `http://<server>:5000` on your LAN. There is no login. The navigation shows the active alert
+count, and the header indicates whether live updates are connected.
 
-## Dashboard (`/`)
+## Overview (`/`)
 
-- **Hero tiles**: devices online, monitored devices (hover for the full inventory count), average
-  response time, active alerts, internet status (gateway and external target, hover for availability)
-  and overall network status. The numbers come from one shared definition, so they match the API and
-  the analytics page.
-- **Device grid / table**: search by name, IP, status, tag or note; filter by status, type (network,
-  cameras, smart home, personal, printers, storage & servers, unknown) and group; switch views; sort.
-  Click a card to open the device page; the table view has per-row monitor and alert-when-down (bell)
-  toggles.
-- **Needs attention** (Advanced): only devices with no name or an unknown type, as a table with inline
-  name / type / group editors, **Save** and a per-device **Reclassify**; the badge counts them.
-- **Scan Network** runs discovery now. **Add Device** registers a host discovery cannot see (IP, optional
-  MAC, name, type, group, tags, notes). **Advanced** opens bulk enable/disable, presets, CSV export and
-  **Reclassify unknown**.
-- Shortcuts: `/` focuses search, `Ctrl+R` reloads devices, `Ctrl+N` starts a scan, `Esc` clears search.
+- Internet, gateway, critical devices and monitor health are shown independently. **Needs attention** links to
+  the affected device or filtered alert inbox. **Reload data** refreshes the view without a probe.
+- **Discover devices** shows the server phase, elapsed time and final counts. A sweep failure can still
+  produce partial results from the neighbor table. Reopening the page restores the latest result from
+  the running worker.
 
-## Device page (`/device/<id>`)
+## Devices (`/devices`)
 
-- Info cards: address, MAC, vendor, type, group / room, priority, last seen, response time, uptime,
-  health score, tags, mDNS services, notes and IP-address changes.
-- **Response Time** chart with 1H / 6H / 24H / 7D ranges and an **Uptime** ring.
-- **Performance** card: latest health score with grade, availability over the window, median and 95th
-  percentile response time, and a health / response-time chart for 24H / 7D / 30D.
-- Actions: Ping now, Wake-on-LAN, Port scan, Discover info, Traceroute, Edit (name, type, priority,
-  group, room, tags, notes, monitoring, **Alert when down**: default for the type / always / never),
-  Delete, Export CSV. Open ports found by the security scanner are listed below the charts.
-- The page follows live updates for its device; an **alerts off** badge shows when the device will
-  not raise a down alert.
+- Search the inventory by name, address, status, tag or note. Choose all, monitored, unmonitored, or
+  unmonitored devices last seen before your configured threshold. Filter by status, type and group.
+  Switch between table and grid. Device names link to their detail pages.
+- **Needs review** shows unnamed or untyped devices and offers inline edits and reclassification.
+  **Add device** registers a host discovery cannot see. **Ping all** probes monitored devices.
+- **Advanced** has CSV export, bulk monitoring changes for matching devices, presets that affect
+  the whole inventory, and reclassification. Monitoring changes preview the number of affected
+  devices before applying.
+- Shortcuts: `/` focuses device search, `Ctrl+R` reloads the current overview or inventory,
+  `Ctrl+N` starts discovery from Overview, and `Esc` clears global search.
+
+## Device detail (`/device/<id>`)
+
+- The header shows the latest known state, identity and last seen. **Recent activity** combines alerts
+  with IP address changes and links to exact alerts. Expand **Device information** for MAC, tags,
+  room, mDNS services, notes and other inventory fields.
+- The response and performance panes share matching time selections. Performance also has a
+  30-day view. The availability ring always shows the last 24 hours. Empty samples are labeled.
+- **Device Control** offers Ping, Wake on LAN, Port scan, Discover info and Traceroute. Results stay
+  on the page until the next action or navigation. **Edit** holds device metadata, monitoring and
+  the alert-when-down preference. Delete is in **More**. Recent monitoring data has an export.
+- Open ports observed by the security scanner and recent monitoring samples appear below the charts.
 
 ## Alerts (`/alerts`)
 
-- Filters run on the server: severity (critical, high, warning, medium, low, info), status (active,
-  unacknowledged, acknowledged, resolved, all), time range (24 h to all time) and free-text search.
-  Facet counts sit above the list; pages of 50.
-- Each card shows the title, priority, severity, device link, message and timestamps, with
-  **Acknowledge**, **Resolve** and **Delete**. Select several for bulk actions, or **Acknowledge all
-  (filtered)** for everything matching the current filters. **Bulk delete** removes by type, status or
-  severity; **Delete ALL alerts** asks you to type a confirmation.
-- **Quiet hours & rules** suppresses alerts by device, type, severity and daily window (for
-  exceptions; the global policy lives in Settings).
-- **Notification log** lists every delivery attempt (channel, status, error) for the last 7 days,
-  with a red badge counting failed deliveries and a link to each device.
+- The inbox starts with unresolved alerts across all time. Filter by severity, status, time or search
+  text. Filters are kept when opening a device and returning. A linked alert opens the exact record.
+- Acknowledge or resolve individual alerts. **Bulk actions** contains page selection and actions for
+  selected alerts or the current filters. Global bulk deletion explains its scope, and deleting all
+  alerts requires typing a confirmation.
+- **Quiet hours & rules** suppresses alerts by device, type, severity and daily window. Global
+  notification policy lives in Settings.
+- **Notification log** lists the last seven days of delivery attempts, including delivery errors
+  and links to devices.
 
-## Analytics (`/analytics`)
+## Trends (`/analytics`)
 
-Network health score with recommendations, device insights (most reliable, fastest, least reliable,
-slowest), usage patterns by hour and weekday, trends over the chosen range (24 h, 7 d, 30 d) and
-host-interface bandwidth. Per-device bandwidth is not available: the host cannot see other devices'
-traffic.
+Choose 24 hours, 7 days, 30 days or 90 days. The selected window is kept across trend views.
+Network health, ping coverage, device rankings and host-interface throughput label the evidence and
+effective window. The bandwidth view uses at most seven days of telemetry and reports traffic on
+the HomeNetMon host's interfaces.
 
 ## Network map (`/network-map`)
 
-A force-directed map of devices and their relationships (gateway dependency, similar-latency peers,
-subnet gateway). Click a node for details, ping groups of devices from the toolbar, use the search box
-to highlight matches.
+A gateway-and-device-group view with labeled inferred relationships. Search or filter the device list
+and map together. Select a device for evidence and a link to its detail page. The relationship map
+also offers layout, zoom and ping controls.
 
 ## Security (`/security`)
 
-Summary of open security alerts, risk assessment, per-device open ports and services, scan progress,
-and the scanner settings (interval, top ports, service / version detection). **Run scan** and **Stop**
-control the sweep; **Acknowledge all** clears open security alerts.
+Start with the latest scan's coverage and age. The page distinguishes device observations, open
+ports and findings, including records from the baseline. Review findings in Alerts or inspect the
+related device. **Run scan** and **Stop** control the security sweep. Scanner settings and the severity
+breakdown are available below coverage.
 
 ## Settings (`/settings`)
 
-- **Network**: range to monitor, ping and scan intervals, the internet check (target, interval,
-  failure threshold, gateway override), days of history to keep and days before a device is archived.
-  Saving validates, records history and reloads the services; **Reset** reloads the saved values.
-- **Interface**: dashboard title.
-- **Alerts & notifications**: down / latency thresholds; **What to notify** (device down, back online,
-  new device, security, scan complete) and quiet hours (local time, may wrap midnight; critical alerts
-  still notify); ntfy push, email (with SMTP server, port, username, password and STARTTLS), webhook
-  and Discord channels, each with a **Send test** button.
-- **History**: every configuration change with rollback.
-- **System**: restart the service (when allowed), reset monitoring data.
+- **Monitoring** covers range, check cadence, internet checks and retention.
+- **Notifications** covers thresholds, event policy, quiet hours, and push, email, webhook and Discord
+  channels. The test buttons say whether they use saved settings or a draft URL.
+- **Appearance** controls the overview title. Each settings group shows pending changes and lets you
+  save or discard them independently.
+- **Maintenance** holds saved configuration history and rollback, service restart where supported,
+  and the confirmed ping-history reset.
 
-## About (`/about`)
+## System (`/about`)
 
-Version and build, host statistics, and **Service Health**: every background thread with its last
-heartbeat.
+Service and thread health, outside watchdog, retention, host statistics, Tailscale remote access, and
+build and project information.
 
 ## Alert types
 

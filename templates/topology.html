@@ -4,1156 +4,160 @@
 
 {% block extra_head %}
 <!-- D3.js Library for Network Visualization -->
-<script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"></script>
+<script defer src="{{ url_for('static', filename='vendor/d3-7.9.0/d3.min.js') }}"></script>
 {% endblock %}
 
 {% block extra_css %}
 <style>
-/* Reset and Modern Foundation */
-* {
-    margin: 0;
-    padding: 0;
-    box-sizing: border-box;
-}
-
-/* CSS Custom Properties for Dark Theme - Topology Specific */
-:root {
-    /* Modern Color Palette */
-    --topology-primary: #7877c6;
-    --topology-primary-rgb: 120, 119, 198;
-    --topology-secondary: #a0a0ff;
-    --topology-accent: #06b6d4;
-    --topology-success: #10b981;
-    --topology-warning: #f59e0b;
-    --topology-danger: #ef4444;
-    --topology-info: #3b82f6;
-
-    /* Status Colors */
-    --status-online: #10b981;
-    --status-online-rgb: 16, 185, 129;
-    --status-offline: #ef4444;
-    --status-offline-rgb: 239, 68, 68;
-    --status-warning: #f59e0b;
-    --status-warning-rgb: 245, 158, 11;
-    --status-unknown: #6b7280;
-    --status-unknown-rgb: 107, 114, 128;
-
-    /* Background Colors for Dark Theme */
-    --topology-bg-primary: #0f0f23;
-    --topology-bg-secondary: #1a1a2e;
-    --topology-bg-tertiary: #16213e;
-    --topology-surface: rgba(255, 255, 255, 0.03);
-    --topology-surface-elevated: rgba(255, 255, 255, 0.05);
-
-    /* Text Colors for Dark Theme */
-    --topology-text-primary: #ffffff;
-    --topology-text-secondary: rgba(255, 255, 255, 0.8);
-    --topology-text-muted: rgba(255, 255, 255, 0.6);
-    --topology-text-inverse: #0f0f23;
-
-    /* Border Colors for Dark Theme */
-    --topology-border-light: rgba(255, 255, 255, 0.1);
-    --topology-border-medium: rgba(255, 255, 255, 0.2);
-    --topology-border-strong: rgba(255, 255, 255, 0.3);
-
-    /* Shadows for Dark Theme */
-    --topology-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.3);
-    --topology-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
-    --topology-shadow-lg: 0 10px 30px rgba(0, 0, 0, 0.5);
-    --topology-shadow-xl: 0 20px 40px rgba(0, 0, 0, 0.6);
-
-    /* Spacing & Sizing */
-    --space-1: 0.25rem;
-    --space-2: 0.5rem;
-    --space-3: 0.75rem;
-    --space-4: 1rem;
-    --space-5: 1.25rem;
-    --space-6: 1.5rem;
-    --space-8: 2rem;
-    --space-10: 2.5rem;
-    --space-12: 3rem;
-
-    --radius-sm: 0.375rem;
-    --radius-md: 0.5rem;
-    --radius-lg: 0.75rem;
-    --radius-xl: 1rem;
-    --radius-2xl: 1.5rem;
-
-    /* Glass Effects */
-    --glass-backdrop: blur(20px);
-    --glass-border: 1px solid rgba(255, 255, 255, 0.1);
-
-    /* Transitions */
-    --transition-fast: 0.15s ease;
-    --transition-base: 0.2s ease;
-    --transition-slow: 0.3s ease;
-}
-:root:where([data-bs-theme="light"]) {
-    --topology-bg-primary: #f8fafc;
-    --topology-bg-secondary: #ffffff;
-    --topology-surface: rgba(255, 255, 255, 0.8);
-    --topology-surface-elevated: rgba(255, 255, 255, 0.95);
-    --topology-text-primary: #1e293b;
-    --topology-text-secondary: rgba(0, 0, 0, 0.9);
-    --topology-text-muted: rgba(0, 0, 0, 0.7);
-    --topology-border-light: rgba(0, 0, 0, 0.1);
-    --topology-border-medium: rgba(0, 0, 0, 0.2);
-    --topology-border-strong: rgba(0, 0, 0, 0.3);
-    --topology-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.1);
-    --topology-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.13);
-    --topology-shadow-lg: 0 10px 30px rgba(0, 0, 0, 0.17);
-    --topology-shadow-xl: 0 20px 40px rgba(0, 0, 0, 0.2);
-    --glass-border: 1px solid rgba(0, 0, 0, 0.1);
-}
-
-/* Override body styles for topology mode */
-body {
-    font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', sans-serif;
-    background: #0f0f23;
-    color: #ffffff;
-    line-height: 1.6;
-    overflow-x: hidden;
-    min-height: 100vh;
-}
-:where([data-bs-theme="light"]) body {
-    background: #f8fafc;
-    color: #1e293b;
-}
-
-/* Animated background */
-body::before {
-    content: '';
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    background: radial-gradient(ellipse at top, rgba(120, 119, 198, 0.1) 0%, transparent 50%),
-                radial-gradient(ellipse at bottom, rgba(6, 182, 212, 0.05) 0%, transparent 50%);
-    pointer-events: none;
-    z-index: -1;
-}
-
-/* Navigation */
-.nav-link {
-    color: rgba(255, 255, 255, 0.7);
-    text-decoration: none;
-    font-weight: 400;
-    font-size: 1rem;
-    transition: all 0.3s ease;
-    padding: 0.5rem 1rem;
-    border-radius: 8px;
-}
-
-.nav-link:hover {
-    color: #ffffff;
-    background: rgba(255, 255, 255, 0.05);
-}
-
-.nav-link.active {
-    color: #ffffff;
-    background: rgba(120, 119, 198, 0.2);
-}
-
-/* Main Container */
-.container {
-    max-width: 1400px;
-    margin: 0 auto;
-    padding: 2rem;
-}
-
-.header {
-    margin-bottom: 3rem;
-}
-
-.page-title {
-    font-size: 2.5rem;
-    font-weight: 300;
-    letter-spacing: -2px;
-    background: linear-gradient(135deg, #ffffff 0%, #a0a0ff 100%);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    background-clip: text;
-    margin-bottom: 0.5rem;
-}
-:where([data-bs-theme="light"]) .page-title {
-    background-image: linear-gradient(135deg, #1e293b 0%, #3b82f6 100%);
-}
-
-.page-subtitle {
-    color: rgba(255, 255, 255, 0.7);
-    font-size: 1.1rem;
-    font-weight: 300;
-}
-:where([data-bs-theme="light"]) .page-subtitle {
-    color: rgba(0, 0, 0, 0.8);
-}
-
-/* Stats Grid */
-.stats-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-    gap: 1.5rem;
-    margin-bottom: 3rem;
-}
-
-.stat-card {
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 16px;
-    padding: 1.5rem;
-    text-align: center;
-    transition: all 0.3s ease;
-    backdrop-filter: blur(10px);
-}
-:where([data-bs-theme="light"]) .stat-card {
-    background-color: rgba(255, 255, 255, 0.8);
-    border: 1px solid rgba(0, 0, 0, 0.1);
-}
-
-.stat-card:hover {
-    transform: translateY(-2px);
-    border-color: rgba(255, 255, 255, 0.2);
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
-}
-:where([data-bs-theme="light"]) .stat-card:hover {
-    border-color: rgba(0, 0, 0, 0.2);
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
-}
-
-.stat-icon {
-    font-size: 2rem;
-    margin-bottom: 0.5rem;
-}
-
-.stat-value {
-    font-size: 2.5rem;
-    font-weight: 300;
-    margin-bottom: 0.5rem;
-    color: #ffffff;
-}
-:where([data-bs-theme="light"]) .stat-value {
-    color: #1e293b;
-}
-
-.stat-label {
-    color: rgba(255, 255, 255, 0.7);
-    font-size: 0.9rem;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-}
-:where([data-bs-theme="light"]) .stat-label {
-    color: rgba(0, 0, 0, 0.8);
-}
-
-/* Cards */
-.modern-card {
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 20px;
-    backdrop-filter: blur(20px);
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
-    transition: all 0.3s ease;
-}
-:where([data-bs-theme="light"]) .modern-card {
-    background-color: rgba(255, 255, 255, 0.8);
-    border: 1px solid rgba(0, 0, 0, 0.1);
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
-}
-
-.modern-card:hover {
-    border-color: rgba(255, 255, 255, 0.2);
-    box-shadow: 0 12px 48px rgba(0, 0, 0, 0.4);
-}
-:where([data-bs-theme="light"]) .modern-card:hover {
-    border-color: rgba(0, 0, 0, 0.2);
-    box-shadow: 0 12px 48px rgba(0, 0, 0, 0.13);
-}
-
-.card-header {
-    background: rgba(255, 255, 255, 0.05) !important;
-    backdrop-filter: blur(10px);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 16px 16px 0 0 !important;
-    color: #ffffff;
-    padding: 1.5rem 2rem;
-}
-:where([data-bs-theme="light"]) .card-header {
-    background-color: rgba(255, 255, 255, 0.8) !important;
-    border-bottom: 1px solid rgba(0, 0, 0, 0.1);
-    color: #1e293b;
-}
-
-.card-body {
-    padding: 2rem;
-}
-
-/* Buttons */
-.btn-modern {
-    background: rgba(255, 255, 255, 0.1);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    color: #ffffff;
-    padding: 0.5rem 1rem;
-    border-radius: 8px;
-    font-size: 0.85rem;
-    transition: all 0.3s ease;
-    text-decoration: none;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-}
-:where([data-bs-theme="light"]) .btn-modern {
-    background-color: rgba(255, 255, 255, 0.8);
-    border: 1px solid rgba(0, 0, 0, 0.2);
-    color: #1e293b;
-}
-
-.btn-modern:hover {
-    background: rgba(255, 255, 255, 0.15);
-    border-color: rgba(255, 255, 255, 0.3);
-    color: #ffffff;
-    transform: translateY(-1px);
-}
-:where([data-bs-theme="light"]) .btn-modern:hover {
-    background-color: rgba(0, 0, 0, 0.1);
-    border-color: rgba(0, 0, 0, 0.3);
-    color: #1e293b;
-}
-
-.btn-primary-modern {
-    background: linear-gradient(135deg, var(--topology-primary) 0%, var(--topology-secondary) 100%);
-    border: none;
-    color: #ffffff;
-}
-
-.btn-primary-modern:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 8px 25px rgba(120, 119, 198, 0.3);
-}
-
-/* Dropdowns */
-.dropdown-menu {
-    background: rgba(15, 15, 35, 0.95);
-    backdrop-filter: blur(20px);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 12px;
-}
-:where([data-bs-theme="light"]) .dropdown-menu {
-    background-color: rgba(255, 255, 255, 0.95);
-    border: 1px solid rgba(0, 0, 0, 0.1);
-}
-
-.dropdown-item {
-    color: rgba(255, 255, 255, 0.8);
-    transition: all 0.2s ease;
-}
-:where([data-bs-theme="light"]) .dropdown-item {
-    color: rgba(0, 0, 0, 0.9);
-}
-
-.dropdown-item:hover {
-    background: rgba(255, 255, 255, 0.1);
-    color: #ffffff;
-}
-:where([data-bs-theme="light"]) .dropdown-item:hover {
-    background-color: rgba(0, 0, 0, 0.08);
-    color: #1e293b;
-}
-
-/* Topology specific styles */
-#network-graph {
-    width: 100%;
-    height: 600px;
-    border-radius: 12px;
-    background: rgba(0, 0, 0, 0.2);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-}
-:where([data-bs-theme="light"]) #network-graph {
-    background-color: rgba(0, 0, 0, 0.04);
-    border: 1px solid rgba(0, 0, 0, 0.1);
-}
-
-/* Filter styles */
-.filter-inline {
+.map-heading, .map-controls, .map-filters {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
-}
-
-.filter-inline-label {
-    font-size: 0.85rem;
-    color: rgba(255, 255, 255, 0.7);
-}
-:where([data-bs-theme="light"]) .filter-inline-label {
-    color: rgba(0, 0, 0, 0.8);
-}
-
-.form-check-input:checked {
-    background-color: var(--topology-primary);
-    border-color: var(--topology-primary);
-}
-
-.compact {
-    font-size: 0.75rem;
-}
-
-/* Device type dropdown */
-.device-type-dropdown {
-    min-width: 250px;
-}
-
-/* Responsive Design */
-@media (max-width: 768px) {
-    .page-title {
-        font-size: 1.8rem;
-    }
-
-    .container {
-        padding: 1rem;
-    }
-
-    .stats-grid {
-        grid-template-columns: repeat(2, 1fr);
-        gap: 1rem;
-    }
-
-    .stat-card {
-        padding: 1rem;
-    }
-
-    .card-header {
-        padding: 1rem;
-    }
-
-    .card-body {
-        padding: 1rem;
-    }
-}
-
-@media (max-width: 576px) {
-    .nav-link {
-        font-size: 0.9rem;
-        padding: 0.25rem 0.5rem;
-    }
-
-    .page-title {
-        font-size: 1.5rem;
-    }
-
-    .stats-grid {
-        grid-template-columns: 1fr;
-    }
-
-    #network-graph {
-        height: 400px;
-    }
-}
-
-/* Loading and skeleton states */
-.loading-skeleton {
-    background: linear-gradient(90deg,
-        rgba(255, 255, 255, 0.1) 25%,
-        rgba(255, 255, 255, 0.2) 50%,
-        rgba(255, 255, 255, 0.1) 75%
-    );
-    background-size: 200% 100%;
-    animation: loading-shimmer 1.5s infinite;
-}
-:where([data-bs-theme="light"]) .loading-skeleton {
-    background-image: linear-gradient(90deg, rgba(0, 0, 0, 0.08) 25%, rgba(0, 0, 0, 0.12) 50%, rgba(0, 0, 0, 0.08) 75% );
-}
-
-@keyframes loading-shimmer {
-    0% { background-position: 200% 0; }
-    100% { background-position: -200% 0; }
-}
-
-/* Additional topology-specific styles will be preserved from original */
-.compact-header {
-    padding: var(--space-3) var(--space-4) !important;
-}
-
-.compact-header h5 {
-    font-size: 1.1rem;
-    font-weight: 600;
-}
-
-/* Compact Filter Styling */
-.filter-section {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
     flex-wrap: wrap;
+    gap: .55rem;
 }
-
-.filter-group {
+.map-heading { justify-content: space-between; margin-bottom: .6rem; }
+.map-heading h1 { font-size: clamp(1.5rem, 3vw, 2rem); margin: 0; }
+.map-heading p { margin: .15rem 0 0; }
+.map-muted { color: var(--muted-ink); }
+.map-button {
+    border: 1px solid var(--line);
+    border-radius: .45rem;
+    color: var(--ink);
+    background: var(--surface);
+    padding: .4rem .65rem;
+    min-height: 44px;
+}
+.map-button:hover { color: var(--focus); background: var(--soft-active); }
+.map-layout {
+    display: grid;
+    grid-template-columns: minmax(13.5rem, 1fr) minmax(0, 3fr);
+    align-items: start;
+    gap: .75rem;
+}
+.map-panel {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: .65rem;
+    padding: .85rem;
+    min-width: 0;
+}
+.map-panel h2 { font-size: 1.05rem; font-weight: 650; margin: 0 0 .4rem; }
+.map-filters fieldset { min-width: 0; }
+.map-filters fieldset { display: flex; flex-wrap: wrap; gap: .15rem .65rem; }
+.map-filters legend { color: var(--muted-ink); font-size: .85rem; margin: 0; }
+.map-filters label {
+    cursor: pointer;
     display: flex;
     align-items: center;
-    gap: var(--space-2);
-    padding: var(--space-2) var(--space-3);
-    background: var(--topology-surface);
-    border: var(--glass-border);
-    border-radius: var(--radius-md);
-    font-size: 0.875rem;
+    gap: .3rem;
+    min-height: 44px;
 }
-
-.filter-group-label {
-    color: var(--topology-text-secondary);
-    font-weight: 500;
-    min-width: max-content;
+.map-types { max-height: min(24rem, 60vh); overflow-y: auto; }
+.map-types label { padding: .15rem .35rem; }
+.map-device-list details { border-top: 1px solid var(--line); }
+.map-device-list summary { cursor: pointer; padding: .55rem 0; }
+.map-device-list ul { margin: 0 0 .4rem; padding: 0; list-style: none; }
+.map-device-list li > a {
+    display: grid;
+    gap: .1rem;
+    overflow-wrap: anywhere;
+    min-height: 44px;
+    padding: .3rem .4rem;
+    border-radius: .3rem;
+    text-decoration: none;
+    color: var(--focus);
 }
-
-.card-header h5 {
-    color: var(--topology-text-inverse) !important;
-    font-weight: 600;
-    letter-spacing: 0.025em;
-    margin: 0;
-}
-
-/* Button Group Styling */
-.btn-group-modern {
-    display: flex;
-    background: var(--topology-surface);
-    border: var(--glass-border);
-    border-radius: var(--radius-lg);
-    padding: var(--space-1);
-    gap: var(--space-1);
-}
-
-.btn-group-modern .btn {
-    background: transparent;
-    border: none;
-    color: var(--topology-text-secondary);
-    padding: var(--space-2) var(--space-3);
-    border-radius: var(--radius-md);
-    font-size: 0.875rem;
-    font-weight: 500;
-    transition: all var(--transition-fast);
-    white-space: nowrap;
-}
-
-.btn-group-modern .btn:hover {
-    background: var(--topology-surface-elevated);
-    color: var(--topology-text-primary);
-}
-
-.btn-group-modern .btn.active {
-    background: var(--topology-primary);
-    color: var(--topology-text-inverse);
-    box-shadow: var(--topology-shadow-sm);
-}
-
-/* Form Controls */
-.form-control-modern {
-    background: var(--topology-surface) !important;
-    border: var(--glass-border) !important;
-    border-radius: var(--radius-lg) !important;
-    color: var(--topology-text-primary) !important;
-    padding: var(--space-3) var(--space-4) !important;
-    font-size: 0.875rem;
-    transition: all var(--transition-fast);
-}
-
-.form-control-modern:focus {
-    background: var(--topology-surface-elevated) !important;
-    border-color: var(--topology-primary) !important;
-    box-shadow: 0 0 0 3px rgba(var(--topology-primary-rgb), 0.1) !important;
-    color: var(--topology-text-primary) !important;
-}
-
-.form-control-modern::placeholder {
-    color: var(--topology-text-muted) !important;
-}
-
-/* Form Check (Checkboxes & Radio) */
-.form-check-input {
-    background-color: var(--topology-surface) !important;
-    border: 1px solid var(--topology-border-medium) !important;
-    border-radius: var(--radius-sm) !important;
-    transition: all var(--transition-fast);
-}
-
-.form-check-input:checked {
-    background-color: var(--topology-primary) !important;
-    border-color: var(--topology-primary) !important;
-}
-
-.form-check-input:focus {
-    box-shadow: 0 0 0 3px rgba(var(--topology-primary-rgb), 0.2) !important;
-}
-
-.form-check-label {
-    color: var(--topology-text-secondary);
-    font-size: 0.875rem;
-    transition: color var(--transition-fast);
-}
-
-.form-check:hover .form-check-label {
-    color: var(--topology-text-primary);
-}
-
-/* Select Dropdown */
-.form-select {
-    background: var(--topology-surface) !important;
-    border: var(--glass-border) !important;
-    border-radius: var(--radius-lg) !important;
-    color: var(--topology-text-primary) !important;
-    padding: var(--space-3) var(--space-4) !important;
-    font-size: 0.875rem;
-    background-image: url("data:image/svg+xml,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3e%3cpath fill='none' stroke='%23ffffff' stroke-linecap='round' stroke-linejoin='round' stroke-width='2' d='m1 6 7 7 7-7'/%3e%3c/svg%3e") !important;
-}
-
-.form-select:focus {
-    border-color: var(--topology-primary) !important;
-    box-shadow: 0 0 0 3px rgba(var(--topology-primary-rgb), 0.1) !important;
-}
-
-/* Modal Styling */
-.modal-content {
-    background: var(--topology-bg-secondary) !important;
-    border: var(--glass-border) !important;
-    border-radius: var(--radius-2xl) !important;
-    backdrop-filter: var(--glass-backdrop);
-    box-shadow: var(--topology-shadow-xl);
-}
-
-.modal .modal-header {
-    background: linear-gradient(135deg, var(--topology-primary) 0%, var(--topology-secondary) 100%);
-    color: var(--topology-text-inverse);
-    border-bottom: none;
-    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
-    padding: var(--space-5) var(--space-6);
-}
-
-.modal .modal-header .modal-title {
-    font-weight: 600;
-    font-size: 1.125rem;
-}
-
-.modal .modal-header .btn-close {
-    background: rgba(255, 255, 255, 0.2);
-    border-radius: var(--radius-md);
-    opacity: 1;
-    padding: var(--space-2);
-    transition: all var(--transition-fast);
-}
-:where([data-bs-theme="light"]) .modal .modal-header .btn-close {
-    background-color: rgba(0, 0, 0, 0.12);
-}
-
-.modal .modal-header .btn-close:hover {
-    background: rgba(255, 255, 255, 0.3);
-    transform: scale(1.1);
-}
-:where([data-bs-theme="light"]) .modal .modal-header .btn-close:hover {
-    background-color: rgba(0, 0, 0, 0.17);
-}
-
-.modal .modal-body {
-    background: var(--topology-bg-secondary);
-    color: var(--topology-text-primary);
-    padding: var(--space-6);
-    border-radius: 0 0 var(--radius-xl) var(--radius-xl);
-}
-
-.modal .modal-footer {
-    background: var(--topology-bg-secondary);
-    border-top: var(--glass-border);
-    padding: var(--space-4) var(--space-6);
-    border-radius: 0 0 var(--radius-xl) var(--radius-xl);
-}
-
-/* Input Group */
-.input-group {
-    gap: var(--space-2);
-}
-
-.input-group .form-control {
-    border-radius: var(--radius-lg) !important;
-}
-
-.input-group-text {
-    background: var(--topology-surface) !important;
-    border: var(--glass-border) !important;
-    color: var(--topology-text-secondary) !important;
-    border-radius: var(--radius-lg) !important;
-}
-
-/* Text Classes */
-.text-gradient-primary {
-    background: linear-gradient(135deg, var(--topology-primary) 0%, var(--topology-secondary) 100%);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    background-clip: text;
-}
-
-.text-gradient-accent {
-    background: linear-gradient(135deg, var(--topology-accent) 0%, var(--topology-info) 100%);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    background-clip: text;
-}
-
-/* Alert Styling */
-.alert {
-    background: var(--topology-surface-elevated) !important;
-    border: var(--glass-border) !important;
-    border-radius: var(--radius-lg) !important;
-    color: var(--topology-text-primary) !important;
-    backdrop-filter: var(--glass-backdrop);
-}
-
-.alert-info {
-    border-left: 4px solid var(--topology-info) !important;
-}
-
-.alert-success {
-    border-left: 4px solid var(--topology-success) !important;
-}
-
-.alert-warning {
-    border-left: 4px solid var(--topology-warning) !important;
-}
-
-.alert-danger {
-    border-left: 4px solid var(--topology-danger) !important;
-}
-
-/* Dropdown Menu Enhanced */
-.dropdown-menu {
-    background: var(--topology-surface);
-    border: var(--topology-border-light);
-    border-radius: var(--radius-lg);
-    box-shadow: var(--topology-shadow-lg);
-    backdrop-filter: var(--glass-backdrop);
-    padding: var(--space-2);
-}
-
-.dropdown-item {
-    color: var(--topology-text-secondary);
-    border-radius: var(--radius-md);
-    padding: var(--space-2) var(--space-3);
-    margin: var(--space-1) 0;
-    transition: all var(--transition-fast);
-    font-size: 0.875rem;
-}
-
-.dropdown-item:hover,
-.dropdown-item:focus {
-    background: var(--topology-surface-elevated);
-    color: var(--topology-text-primary);
-}
-
-.dropdown-item.active {
-    background: var(--topology-primary);
-    color: var(--topology-text-inverse);
-}
-
-.dropdown-divider {
-    border-color: var(--topology-border-light);
-    margin: var(--space-2) 0;
-}
-
-/* Badge Styling */
-.badge {
-    background: var(--topology-surface-elevated) !important;
-    color: var(--topology-text-primary) !important;
-    border-radius: var(--radius-md) !important;
-    padding: var(--space-1) var(--space-2) !important;
-    font-size: 0.75rem;
-    font-weight: 500;
-}
-
-.badge-primary {
-    background: var(--topology-primary) !important;
-    color: var(--topology-text-inverse) !important;
-}
-
-.badge-success {
-    background: var(--topology-success) !important;
-    color: var(--topology-text-inverse) !important;
-}
-
-.badge-warning {
-    background: var(--topology-warning) !important;
-    color: var(--topology-text-inverse) !important;
-}
-
-.badge-danger {
-    background: var(--topology-danger) !important;
-    color: var(--topology-text-inverse) !important;
-}
-
-.badge-info {
-    background: var(--topology-info) !important;
-    color: var(--topology-text-inverse) !important;
-}
-
-/* Progress Bar */
-.progress {
-    background: var(--topology-surface) !important;
-    border-radius: var(--radius-lg) !important;
-    height: 0.5rem;
+.map-device-list li > a:hover { background: var(--soft-active); }
+.map-device-list small { color: var(--muted-ink); }
+#network-graph {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: .45rem;
     overflow: hidden;
 }
-
-.progress-bar {
-    background: linear-gradient(135deg, var(--topology-primary) 0%, var(--topology-secondary) 100%) !important;
-    border-radius: var(--radius-lg) !important;
-    transition: width var(--transition-base);
+#network-graph svg { display: block; }
+#network-graph .labels { fill: var(--ink); }
+#network-graph .map-group-labels { fill: var(--muted-ink); font-size: 14px; font-weight: 650; }
+#topology-card:fullscreen {
+    border-radius: 0;
+    overflow-y: auto;
+    padding: 1.2rem;
 }
-
-/* Tooltip Enhancement */
-.tooltip {
-    font-size: 0.75rem;
-}
-
-.tooltip .tooltip-inner {
-    background: var(--topology-bg-secondary) !important;
-    color: var(--topology-text-primary) !important;
-    border: var(--glass-border) !important;
-    border-radius: var(--radius-md) !important;
-    backdrop-filter: var(--glass-backdrop);
-    box-shadow: var(--topology-shadow-md);
-    padding: var(--space-2) var(--space-3) !important;
-}
-
-/* Scrollbar Styling */
-::-webkit-scrollbar {
-    width: 8px;
-    height: 8px;
-}
-
-::-webkit-scrollbar-track {
-    background: var(--topology-surface);
-    border-radius: var(--radius-md);
-}
-
-::-webkit-scrollbar-thumb {
-    background: var(--topology-border-medium);
-    border-radius: var(--radius-md);
-    transition: background var(--transition-fast);
-}
-
-::-webkit-scrollbar-thumb:hover {
-    background: var(--topology-border-strong);
-}
-
-/* Accessibility & Focus States */
-*:focus {
-    outline: 2px solid var(--topology-primary);
-    outline-offset: 2px;
-}
-
-.btn:focus {
-    box-shadow: 0 0 0 3px rgba(var(--topology-primary-rgb), 0.3);
-}
-
-/* Print Styles */
-@media print {
-    .btn,
-    .dropdown {
-        display: none !important;
-    }
-
-    body {
-        background: white !important;
-        color: black !important;
-    }
-
-    .modern-card {
-        border: 1px solid #ccc !important;
-        background: white !important;
-    }
-}
-
-/* High Contrast Mode */
-@media (prefers-contrast: high) {
-    :root {
-        --topology-border-light: rgba(255, 255, 255, 0.3);
-        --topology-border-medium: rgba(255, 255, 255, 0.5);
-        --topology-border-strong: rgba(255, 255, 255, 0.7);
-        --topology-text-secondary: rgba(255, 255, 255, 0.9);
-        --topology-text-muted: rgba(255, 255, 255, 0.8);
-    }
-    :root:where([data-bs-theme="light"]) {
-        --topology-border-light: rgba(0, 0, 0, 0.3);
-        --topology-border-medium: rgba(0, 0, 0, 0.5);
-        --topology-border-strong: rgba(0, 0, 0, 0.7);
-        --topology-text-secondary: rgba(0, 0, 0, 0.9);
-        --topology-text-muted: rgba(0, 0, 0, 0.9);
-        --topology-bg-primary: #f8fafc;
-        --topology-surface-elevated: rgba(255, 255, 255, 0.95);
-    }
-}
-
-/* Reduced Motion */
-@media (prefers-reduced-motion: reduce) {
-    * {
-        animation-duration: 0.01ms !important;
-        animation-iteration-count: 1 !important;
-        transition-duration: 0.01ms !important;
-    }
-}
-
-/* Light theme: parts of the map that are coloured outside this stylesheet. */
-/* d3 sets the label fill and the alert ring as white SVG attributes. */
-:where([data-bs-theme="light"]) #network-graph .labels text {
-    fill: #1e293b;
-}
-:where([data-bs-theme="light"]) #network-graph circle[stroke="#ffffff"] {
-    stroke: #1e293b;
-}
-/* d3 also gives the drawing area an inline dark wash. */
-:where([data-bs-theme="light"]) #network-graph svg {
-    background: rgba(0, 0, 0, 0.03) !important;
-}
-/* The hover card sets its dark fill inline and uses Bootstrap's .text-white. */
-:where([data-bs-theme="light"]) #device-tooltip .card {
-    background: rgba(255, 255, 255, 0.95) !important;
-}
-:where([data-bs-theme="light"]) #device-tooltip .text-white {
-    color: #1e293b !important;
+#device-tooltip { color: var(--ink); }
+#device-tooltip .card { background: var(--surface); max-width: 300px; }
+#ping-results { max-height: 40vh; overflow: auto; }
+@media (max-width: 1040px) {
+    .map-layout { grid-template-columns: minmax(0, 1fr); }
 }
 </style>
 {% endblock %}
 
 {% block content %}
-<div class="container">
-    <!-- Header -->
-    <div class="header">
-        <h1 class="page-title">Network Map</h1>
-        <p class="page-subtitle">Interactive visualization of your network topology and device relationships</p>
+<div class="map-heading">
+    <div>
+        <h1>Network map</h1>
+        <p class="map-muted">See your gateway and device groups. Dashed links show inferred relationships.</p>
     </div>
+    <button class="map-button" id="refresh-topology" type="button">Reload map</button>
+</div>
+<p class="map-muted" id="map-updated" role="status">Loading network map…</p>
 
-    <!-- Stats Overview -->
-    <div class="stats-grid">
-        <div class="stat-card">
-            <div class="stat-icon">🖥️</div>
-            <div class="stat-value" id="overview-total">-</div>
-            <div class="stat-label">Total Devices</div>
-        </div>
-        <div class="stat-card">
-            <div class="stat-icon">✅</div>
-            <div class="stat-value text-success" id="overview-up">-</div>
-            <div class="stat-label">Online</div>
-        </div>
-        <div class="stat-card">
-            <div class="stat-icon">❌</div>
-            <div class="stat-value text-danger" id="overview-down">-</div>
-            <div class="stat-label">Offline</div>
-        </div>
-        <div class="stat-card">
-            <div class="stat-icon">⚠️</div>
-            <div class="stat-value text-warning" id="overview-alerts">-</div>
-            <div class="stat-label">Alerts</div>
-        </div>
-    </div>
+<div class="map-layout">
+    <section class="map-panel" aria-labelledby="map-devices-heading">
+        <h2 id="map-devices-heading">Devices</h2>
+        <label class="visually-hidden" for="map-search">Search mapped devices</label>
+        <input class="form-control" id="map-search" type="search" placeholder="Name, address or group">
+        <p class="map-muted mt-2" id="map-matches" role="status"></p>
+        <div id="map-device-list" class="map-device-list"></div>
+    </section>
 
-    <!-- Interactive Network Graph -->
-    <div class="modern-card mb-4" id="topology-card">
-        <div class="card-header compact-header">
-            <!-- Single Row: Title, Filters, and Actions -->
-            <div class="d-flex align-items-center justify-content-between flex-wrap gap-3">
-                <!-- Left: Title -->
-                <h5 class="mb-0 d-flex align-items-center" style="color: #ffffff;">
-                    🗺️ <span style="margin-left: 0.5rem;">Network Topology</span>
-                </h5>
-
-                <!-- Center: Compact Filter Controls -->
-                <div class="d-flex align-items-center gap-3 flex-wrap">
-                    <!-- Status Filters - Inline -->
-                    <div class="filter-inline">
-                        <span class="filter-inline-label">Status:</span>
-                        <div class="d-flex gap-2">
-                            <div class="form-check form-check-inline mb-0">
-                                <input class="form-check-input" type="checkbox" id="status-up" checked>
-                                <label class="form-check-label compact" for="status-up">
-                                    <i class="bi bi-check-circle-fill text-success"></i>
-                                </label>
-                            </div>
-                            <div class="form-check form-check-inline mb-0">
-                                <input class="form-check-input" type="checkbox" id="status-down" checked>
-                                <label class="form-check-label compact" for="status-down">
-                                    <i class="bi bi-x-circle-fill text-danger"></i>
-                                </label>
-                            </div>
-                            <div class="form-check form-check-inline mb-0">
-                                <input class="form-check-input" type="checkbox" id="status-warning" checked>
-                                <label class="form-check-label compact" for="status-warning">
-                                    <i class="bi bi-exclamation-triangle-fill text-warning"></i>
-                                </label>
-                            </div>
-                            <div class="form-check form-check-inline mb-0">
-                                <input class="form-check-input" type="checkbox" id="status-unknown" checked>
-                                <label class="form-check-label compact" for="status-unknown">
-                                    <i class="bi bi-question-circle-fill" style="color: var(--status-unknown);"></i>
-                                </label>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Device Type Dropdown -->
-                    <div class="dropdown">
-                        <button class="btn-modern dropdown-toggle" type="button" data-bs-toggle="dropdown" title="Filter Device Types">
-                            🔽 Types
-                        </button>
-                        <div class="dropdown-menu p-3 device-type-dropdown">
-                            {% set type_icons = {'router': '🛜', 'switch': '🔀', 'computer': '💻', 'laptop': '💻', 'server': '🖥️', 'nas': '💾',
-                         'storage': '💾', 'printer': '🖨️', 'camera': '📹', 'phone': '📱', 'tablet': '📱', 'apple': '🍎',
-                         'smart_home': '🏡', 'iot': '🏠', 'media': '📺', 'gaming': '🎮', 'unknown': '❓'} %}
-                            <div class="row g-2">
-                                {% for value, label in device_types %}
-                                <div class="col-6">
-                                    <div class="form-check">
-                                        <input class="form-check-input" type="checkbox" id="type-{{ value }}" checked>
-                                        <label class="form-check-label small" for="type-{{ value }}">
-                                            {{ type_icons.get(value, '❓') }} {{ label }}
-                                        </label>
-                                    </div>
-                                </div>
-                                {% endfor %}
-                            </div>
-                        </div>
-                    </div>
+    <section class="map-panel" id="topology-card" aria-labelledby="map-graph-heading">
+        <div class="map-heading">
+            <h2 id="map-graph-heading">Relationships</h2>
+            <div class="map-controls">
+                <div class="dropdown">
+                    <button class="map-button dropdown-toggle" type="button" data-bs-toggle="dropdown">Layout</button>
+                    <ul class="dropdown-menu">
+                        <li><button class="dropdown-item active" type="button" data-layout="hierarchical" aria-current="true">Grouped</button></li>
+                        <li><button class="dropdown-item" type="button" data-layout="force">Force-directed</button></li>
+                        <li><button class="dropdown-item" type="button" data-layout="circular">Circular</button></li>
+                        <li><button class="dropdown-item" type="button" data-layout="grid">Grid</button></li>
+                    </ul>
                 </div>
-
-                <!-- Right: Action Buttons -->
-                <div class="d-flex align-items-center gap-2">
-                    <!-- Layout Dropdown -->
-                    <div class="dropdown">
-                        <button class="btn-modern dropdown-toggle" type="button" data-bs-toggle="dropdown" title="Change Layout">
-                            📐 Layout
-                        </button>
-                        <ul class="dropdown-menu">
-                            <li><a class="dropdown-item" href="#" data-layout="force">
-                                <i class="bi bi-diagram-2 me-2"></i>Force-Directed
-                            </a></li>
-                            <li><a class="dropdown-item" href="#" data-layout="circular">
-                                <i class="bi bi-circle me-2"></i>Circular
-                            </a></li>
-                            <li><a class="dropdown-item" href="#" data-layout="hierarchical">
-                                <i class="bi bi-diagram-3 me-2"></i>Hierarchical
-                            </a></li>
-                            <li><a class="dropdown-item" href="#" data-layout="grid">
-                                <i class="bi bi-grid me-2"></i>Grid
-                            </a></li>
-                        </ul>
-                    </div>
-
-                    <!-- Ping Dropdown -->
-                    <div class="dropdown">
-                        <button class="btn-modern dropdown-toggle" type="button" data-bs-toggle="dropdown" title="Ping Devices">
-                            📡 Ping
-                        </button>
-                        <ul class="dropdown-menu dropdown-menu-end">
-                            <li><a class="dropdown-item" href="#" id="ping-all-devices">
-                                <i class="bi bi-broadcast me-2"></i>All Devices
-                            </a></li>
-                        </ul>
-                    </div>
-
-                    <!-- Additional Actions -->
-                    <button class="btn-modern" id="refresh-topology" title="Refresh Network Data">
-                        <i class="bi bi-arrow-clockwise"></i>
-                    </button>
-                    <button class="btn-modern" id="fullscreen-toggle" title="Toggle Fullscreen">
-                        <i class="bi bi-fullscreen"></i>
-                    </button>
-                    <button class="btn-modern" id="zoom-fit" title="Zoom to Fit">
-                        <i class="bi bi-arrows-angle-contract"></i>
-                    </button>
-                </div>
+                <button class="map-button" type="button" id="ping-all-devices">Ping visible devices</button>
+                <button class="map-button" type="button" id="zoom-fit">Fit</button>
+                <button class="map-button" type="button" id="fullscreen-toggle">Fullscreen</button>
             </div>
         </div>
 
-        <div class="card-body">
-            <!-- Network Graph Container -->
-            <div id="network-graph"></div>
-
-            <!-- Loading Indicator -->
-            <div id="loading-indicator" class="text-center py-5" style="display: none;">
-                <div class="spinner-border text-primary" role="status">
-                    <span class="visually-hidden">Loading network data...</span>
-                </div>
-                <p class="mt-3 text-muted">Loading network topology...</p>
-            </div>
-
-            <!-- Error State -->
-            <div id="error-state" class="text-center py-5" style="display: none;">
-                <div class="alert alert-danger" role="alert">
-                    <i class="bi bi-exclamation-triangle me-2"></i>
-                    <strong>Error loading network data</strong>
-                    <p class="mb-0 mt-2">Please check your connection and try again.</p>
-                </div>
-                <button class="btn btn-primary-modern mt-3" id="retry-load">
-                    <i class="bi bi-arrow-clockwise me-2"></i>Retry
-                </button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Additional Information Cards -->
-    <div class="row">
-        <div class="col-lg-6">
-            <div class="modern-card">
-                <div class="card-header">
-                    <h5><i class="bi bi-info-circle me-2"></i>Legend</h5>
-                </div>
-                <div class="card-body">
-                    <div class="row">
-                        <div class="col-6">
-                            <h6>Device Status</h6>
-                            <ul class="list-unstyled">
-                                <li><i class="bi bi-circle-fill text-success me-2"></i>Online</li>
-                                <li><i class="bi bi-circle-fill text-danger me-2"></i>Offline</li>
-                                <li><i class="bi bi-circle-fill text-warning me-2"></i>Warning</li>
-                                <li><i class="bi bi-circle-fill text-secondary me-2"></i>Unknown</li>
-                            </ul>
-                        </div>
-                        <div class="col-6">
-                            <h6>Connections</h6>
-                            <ul class="list-unstyled">
-                                <li><span class="me-2">━━━</span>Gateway dependency</li>
-                                <li><span class="me-2">┅┅┅</span>Similar latency (peers)</li>
-                                <li><span class="me-2">───</span>Subnet gateway</li>
-                            </ul>
-                        </div>
+        <div class="map-filters">
+            <fieldset>
+                <legend>Show status</legend>
+                {% for status, label in [('up', 'Online'), ('down', 'Offline'), ('warning', 'Slow replies'), ('unknown', 'Unknown')] %}
+                    <label><input type="checkbox" id="status-{{ status }}" checked> {{ label }}</label>
+                {% endfor %}
+            </fieldset>
+            <div class="map-controls">
+                <div class="dropdown">
+                    <button class="map-button dropdown-toggle" type="button" data-bs-toggle="dropdown" data-bs-auto-close="outside">Device types</button>
+                    <div class="dropdown-menu p-2 map-types">
+                        {% for value, label in device_types %}
+                            <label><input type="checkbox" id="type-{{ value }}" checked> {{ label }}</label>
+                        {% endfor %}
                     </div>
                 </div>
+                <label class="map-peer-control"><input type="checkbox" id="map-show-peers"> Similar-latency links</label>
             </div>
         </div>
-
-        <div class="col-lg-6">
-            <div class="modern-card">
-                <div class="card-header">
-                    <h5><i class="bi bi-keyboard me-2"></i>Controls</h5>
-                </div>
-                <div class="card-body">
-                    <div class="row">
-                        <div class="col-6">
-                            <h6>Mouse</h6>
-                            <ul class="list-unstyled small">
-                                <li><strong>Click:</strong> Select device</li>
-                                <li><strong>Drag:</strong> Move device</li>
-                                <li><strong>Wheel:</strong> Zoom in/out</li>
-                                <li><strong>Double-click:</strong> Device details</li>
-                            </ul>
-                        </div>
-                        <div class="col-6">
-                            <h6>Keyboard</h6>
-                            <ul class="list-unstyled small">
-                                <li><strong>Arrow keys:</strong> Navigate</li>
-                                <li><strong>Enter:</strong> Select device</li>
-                                <li><strong>+/-:</strong> Zoom in/out</li>
-                                <li><strong>F11:</strong> Fullscreen</li>
-                            </ul>
-                        </div>
-                    </div>
-                </div>
-            </div>
+        <p class="map-muted mb-2">Gateway dependency and similar-latency links are inferred from address ranges and probe results.</p>
+        <div id="loading-indicator" role="status" hidden>Loading relationship data…</div>
+        <div class="map-muted" id="error-state" hidden>
+            <p role="alert" id="map-error-text">Unable to load relationship data.</p>
+            <button class="map-button" type="button" id="retry-load">Try again</button>
         </div>
-    </div>
+        <div id="network-graph" tabindex="0" aria-label="Network graph. Use arrow keys to select a device, or use the device links beside the graph."></div>
+        <p class="map-muted mt-2 mb-0" id="map-selection" aria-live="polite"></p>
+    </section>
 </div>
 
 <!-- Ping Progress Modal -->
@@ -1163,9 +167,9 @@ body::before {
             <div class="modal-header">
                 <h6 class="modal-title" id="pingProgressModalLabel">
                     <i class="bi bi-broadcast me-2"></i>
-                    <span id="ping-operation-title" class="text-gradient-primary">Testing Network Connectivity</span>
+                    <span id="ping-operation-title">Testing device connectivity</span>
                 </h6>
-                <button type="button" class="btn-close" id="ping-cancel-btn" aria-label="Cancel"></button>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Cancel remaining pings"></button>
             </div>
             <div class="modal-body">
                 <div class="mb-3">
@@ -1200,17 +204,17 @@ body::before {
 
 <!-- Device Tooltip -->
 <div id="device-tooltip" class="position-absolute" style="display: none; z-index: 1050; pointer-events: none;">
-    <div class="card border-0 shadow-lg" style="max-width: 300px; background: rgba(26, 26, 46, 0.95); backdrop-filter: blur(20px);">
+    <div class="card shadow-lg">
         <div class="card-body p-3">
             <div class="d-flex align-items-start">
                 <div class="card-header border-0 bg-transparent p-0">
                     <div class="d-flex align-items-center p-3 pb-2">
                         <div class="device-icon-container me-3 p-2 rounded-circle d-flex align-items-center justify-content-center"
-                             style="background: rgba(var(--topology-primary-rgb), 0.1); width: 40px; height: 40px;">
-                            <span id="tooltip-icon" style="font-size: 1.2em; color: var(--topology-primary);">❓</span>
+                             style="background: var(--soft-active); width: 40px; height: 40px;">
+                            <span id="tooltip-icon" style="font-size: 1.2em; color: var(--focus);">❓</span>
                         </div>
                         <div class="flex-grow-1">
-                            <h6 class="mb-1 text-white" id="tooltip-name">Device Name</h6>
+                            <h6 class="mb-1" id="tooltip-name">Device Name</h6>
                             <small class="text-muted d-block" id="tooltip-ip"></small>
                         </div>
                         <div class="ms-2">
@@ -1223,26 +227,18 @@ body::before {
             <div class="row g-2 text-center mt-2">
                 <div class="col-4">
                     <div class="small text-muted">Type</div>
-                    <div class="fw-medium text-white" id="tooltip-type">-</div>
+                    <div class="fw-medium" id="tooltip-type">-</div>
                 </div>
                 <div class="col-4">
                     <div class="small text-muted">Response</div>
-                    <div class="fw-medium text-white" id="tooltip-response">-</div>
-                </div>
-                <div class="col-4">
-                    <div class="small text-muted">Uptime</div>
-                    <div class="fw-medium text-white" id="tooltip-uptime">-</div>
+                    <div class="fw-medium" id="tooltip-response">-</div>
                 </div>
             </div>
 
             <div class="mt-2 pt-2 border-top border-secondary">
                 <div class="d-flex justify-content-between">
                     <small class="text-muted">Last Seen</small>
-                    <small class="text-white" id="tooltip-last-seen">-</small>
-                </div>
-                <div class="d-flex justify-content-between mt-1">
-                    <small class="text-muted">MAC Address</small>
-                    <small class="text-white" id="tooltip-mac">-</small>
+                    <small id="tooltip-last-seen">-</small>
                 </div>
             </div>
         </div>
@@ -1251,12 +247,8 @@ body::before {
 {% endblock %}
 
 {% block extra_js %}
-<!-- D3.js for network graph -->
-
-<!-- Socket.IO -->
-
 <script>
-// Network Topology Application
+const mapTypeLabels = {{ dict(device_types)|tojson }};
 class NetworkTopology {
     constructor(containerId) {
         this.containerId = containerId;
@@ -1267,17 +259,14 @@ class NetworkTopology {
         this.links = [];
         this.allNodesData = [];
         this.allLinksData = [];
-        this.selectedLayout = 'force';
+        this.selectedLayout = 'hierarchical';
         this.isFullscreen = false;
-        this.retryCount = 0;
-        this.maxRetries = 3;
-        this.retryDelay = 2000;
 
         // Initialize keyboard shortcuts for topology navigation
         this.selectedNodeIndex = -1;
         this.isKeyboardNavigationActive = false;
 
-        document.addEventListener('keydown', (event) => {
+        document.getElementById(containerId).addEventListener('keydown', (event) => {
             this.handleKeyboardShortcut(event);
         });
 
@@ -1287,10 +276,6 @@ class NetworkTopology {
     }
 
     handleKeyboardShortcut(event) {
-        if (event.target.tagName === 'INPUT' || event.target.tagName === 'TEXTAREA') {
-            return; // Don't interfere with form inputs
-        }
-
         const key = event.key.toLowerCase();
 
         switch(key) {
@@ -1444,16 +429,17 @@ class NetworkTopology {
 
         if (index >= 0 && index < this.nodes.length) {
             this.selectedNodeIndex = index;
+            this.isKeyboardNavigationActive = true;
             const selectedNode = this.nodes[index];
 
             // Highlight the selected node
             this.nodeGroup.selectAll('circle')
                 .filter((d, i) => i === index)
-                .attr('stroke', '#00ff00')
+                .attr('stroke', 'var(--focus)')
                 .attr('stroke-width', 3);
 
-            // Show keyboard navigation indicator
-            this.showNavigationIndicator(selectedNode);
+            document.getElementById('map-selection').textContent =
+                `Selected ${selectedNode.name}. Press Enter for details.`;
         }
     }
 
@@ -1466,36 +452,7 @@ class NetworkTopology {
             .attr('stroke', d => this.getNodeBorderColor(d))
             .attr('stroke-width', 2);
 
-        // Remove navigation indicator
-        this.hideNavigationIndicator();
-    }
-
-    showNavigationIndicator(node) {
-        this.hideNavigationIndicator();
-
-        // Add pulsing ring around selected node
-        this.svg.append('circle')
-            .attr('class', 'navigation-indicator')
-            .attr('cx', node.x)
-            .attr('cy', node.y)
-            .attr('r', 25)
-            .attr('fill', 'none')
-            .attr('stroke', '#00ff00')
-            .attr('stroke-width', 2)
-            .attr('opacity', 0)
-            .transition()
-            .duration(500)
-            .attr('opacity', 0.8)
-            .transition()
-            .duration(500)
-            .attr('opacity', 0.3)
-            .transition()
-            .duration(500)
-            .attr('opacity', 0.8);
-    }
-
-    hideNavigationIndicator() {
-        this.nodeGroup.selectAll('.navigation-indicator').remove();
+        document.getElementById('map-selection').textContent = '';
     }
 
     ensureSelectedNodeVisible() {
@@ -1570,8 +527,8 @@ class NetworkTopology {
                 <div class="modal-dialog">
                     <div class="modal-content">
                         <div class="modal-header">
-                            <h5 class="modal-title text-gradient-primary">Keyboard Shortcuts</h5>
-                            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                            <h5 class="modal-title">Keyboard Shortcuts</h5>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                         </div>
                         <div class="modal-body" id="shortcuts-content">${shortcutsHtml}</div>
                         <div class="modal-footer">
@@ -1605,14 +562,13 @@ class NetworkTopology {
         // Get container dimensions
         const containerRect = document.getElementById(this.containerId).getBoundingClientRect();
         this.width = containerRect.width || 800;
-        this.height = 600;
+        this.height = Math.min(580, Math.max(340, this.width * .78));
 
         // Create SVG
         this.svg = this.container.append("svg")
             .attr("width", this.width)
             .attr("height", this.height)
-            .style("background", "rgba(0, 0, 0, 0.1)")
-            .style("border-radius", "12px");
+            .attr("aria-hidden", "true");
 
         // Create zoom behavior
         this.zoomBehavior = d3.zoom()
@@ -1630,6 +586,7 @@ class NetworkTopology {
         this.linkGroup = this.graphGroup.append("g").attr("class", "links");
         this.nodeGroup = this.graphGroup.append("g").attr("class", "nodes");
         this.labelGroup = this.graphGroup.append("g").attr("class", "labels");
+        this.groupLabelGroup = this.graphGroup.append('g').attr('class', 'map-group-labels');
 
         // Initialize tooltip
         this.tooltip = d3.select("#device-tooltip");
@@ -1644,16 +601,16 @@ class NetworkTopology {
     setupEventListeners() {
         // Layout buttons
         d3.selectAll('[data-layout]').on('click', (event) => {
-            event.preventDefault();
-            const layout = event.target.getAttribute('data-layout');
-            this.setLayout(layout);
+            this.setLayout(event.currentTarget.dataset.layout);
         });
 
         // Control buttons
         d3.select('#refresh-topology').on('click', () => this.refreshData());
         d3.select('#fullscreen-toggle').on('click', () => this.toggleFullscreen());
         d3.select('#zoom-fit').on('click', () => this.zoomToFit());
-        d3.select('#retry-load').on('click', () => this.loadData());
+        d3.select('#retry-load').on('click', () => this.refreshData());
+        d3.select('#map-search').on('input', () => this.applyFilters());
+        d3.select('#map-show-peers').on('change', () => this.applyFilters());
 
         // Filter checkboxes
         d3.selectAll('#status-up, #status-down, #status-warning, #status-unknown').on('change', () => {
@@ -1665,116 +622,27 @@ class NetworkTopology {
         });
 
         // Ping actions
-        d3.select('#ping-all-devices').on('click', (event) => {
-            event.preventDefault();
-            this.pingDevices('all');
-        });
-
-        // Window resize
-        window.addEventListener('resize', () => {
-            this.resize();
-        });
+        d3.select('#ping-all-devices').on('click', () => this.pingDevices());
     }
 
     async loadData(force = false) {
+        const refresh = document.getElementById('refresh-topology');
+        if (refresh.disabled) return;
+        refresh.disabled = true;
         this.showLoading(true);
         this.hideError();
-
         try {
-            console.log("Loading topology data...");
-
-            // force=1 makes the engine rediscover instead of serving its one-hour cache
-            const response = await fetch(`/api/analytics/topology/visualization${force ? '?force_refresh=1' : ''}`);
-
-            if (!response.ok) {
-                throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-            }
-
-            const data = await response.json();
-            console.log("Topology data loaded:", data);
-
+            const data = await apiRequest(`/api/analytics/topology/visualization${force ? '?force_refresh=1' : ''}`);
             this.processData(data);
-            this.updateStats(data);
-            this.renderGraph();
-            this.retryCount = 0; // Reset retry count on success
-
+            this.showLoading(false);
+            this.applyFilters();
         } catch (error) {
-            console.error("Error loading topology data:", error);
-
-            if (this.retryCount < this.maxRetries) {
-                this.retryCount++;
-                console.log(`Retrying... (${this.retryCount}/${this.maxRetries})`);
-                setTimeout(() => this.loadData(), this.retryDelay);
-            } else {
-                this.showError(error.message);
-                this.showDiagnostics(error);
-            }
+            console.error('Error loading network map:', error);
+            this.showError();
         } finally {
             this.showLoading(false);
+            refresh.disabled = false;
         }
-    }
-
-    showDiagnostics(error) {
-        const diagnosticsInfo = {
-            'Error Message': error.message || 'Unknown error',
-            'Error Type': error.constructor.name,
-            'Timestamp': new Date().toISOString(),
-            'Browser': navigator.userAgent,
-            'D3.js Version': typeof d3 !== 'undefined' ? d3.version || 'Available' : 'Not loaded',
-            'Container ID': this.containerId,
-            'Container Exists': document.getElementById(this.containerId) ? 'Yes' : 'No',
-            'API Endpoint': '/api/analytics/topology/visualization',
-            'Retry Count': this.retryCount || 0,
-            'Max Retries': this.maxRetries,
-            'Network Status': navigator.onLine ? 'Online' : 'Offline'
-        };
-
-        let diagnosticsHtml = '<div class="small text-muted">';
-        Object.entries(diagnosticsInfo).forEach(([key, value]) => {
-            diagnosticsHtml += `
-                <div class="d-flex justify-content-between mb-1">
-                    <span><strong>${key}:</strong></span>
-                    <span class="ms-3">${value}</span>
-                </div>
-            `;
-        });
-        diagnosticsHtml += '</div>';
-
-        // Show modal with diagnostics
-        const modalHtml = `
-            <div class="modal fade" id="diagnosticsModal" tabindex="-1">
-                <div class="modal-dialog modal-lg">
-                    <div class="modal-content">
-                        <div class="modal-header">
-                            <h5 class="modal-title text-gradient-primary">Network Map Diagnostics</h5>
-                            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
-                        </div>
-                        <div class="modal-body" id="diagnostics-content">${diagnosticsHtml}</div>
-                        <div class="modal-footer">
-                            <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
-                            <button type="button" class="btn btn-primary-modern" onclick="navigator.clipboard.writeText(document.getElementById('diagnostics-content').innerText)">
-                                <i class="bi bi-clipboard me-2"></i>Copy to Clipboard
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        `;
-
-        // Remove existing modal if any
-        d3.select('#diagnosticsModal').remove();
-
-        // Add modal to body
-        d3.select('body').append('div').html(modalHtml);
-
-        // Show modal
-        const modal = new bootstrap.Modal(document.getElementById('diagnosticsModal'));
-        modal.show();
-
-        // Clean up when modal is hidden
-        document.getElementById('diagnosticsModal').addEventListener('hidden.bs.modal', () => {
-            d3.select('#diagnosticsModal').remove();
-        });
     }
 
     processData(data) {
@@ -1782,98 +650,115 @@ class NetworkTopology {
         const viz = data.visualization || data;
         this.allNodesData = viz.nodes || [];
         this.allLinksData = viz.edges || [];
-        this.clusters = viz.clusters || [];
+        const mappedAt = viz.metadata?.discovery_timestamp;
+        document.getElementById('map-updated').textContent = mappedAt
+            ? `Mapped ${new Date(mappedAt.endsWith('Z') ? mappedAt : mappedAt + 'Z').toLocaleString()}`
+            : 'Map loaded';
 
-        // Process nodes - map fields to match topology API response
-        // /api/analytics/topology/visualization: nodes carry node_type, a size class
-        // and online/offline; edges carry a strength class. Map them to what the
-        // renderer expects.
-        const sizeMap = { xlarge: 30, large: 22, medium: 14, small: 10 };
+        // Convert API ids and strengths to the representation expected by the graph.
         const strengthMap = { strong: 3, medium: 2, weak: 1 };
         const iconMap = { router: '🌐', switch: '🔀', computer: '💻', laptop: '💻', phone: '📱', tablet: '📱', camera: '📷',
                           iot: '🏠', smart_home: '🏡', printer: '🖨️', nas: '💾', storage: '💾', server: '🖥️', gaming: '🎮',
                           media: '📺', apple: '🍎', unknown: '❓' };
-        const colorFor = (status) => ({ online: '#28a745', up: '#28a745', offline: '#dc3545', down: '#dc3545', warning: '#ffc107' }[status] || '#6c757d');
-        // Keep the mapped nodes/links: applyFilters() subsets them without re-deriving fields
-        this.mappedNodes = this.allNodesData.map(node => ({
+        const colorFor = status => ({
+            up: 'var(--good)', down: 'var(--attention)', warning: 'var(--focus)',
+            unknown: 'var(--muted-ink)',
+        }[status] || 'var(--muted-ink)');
+        this.mappedNodes = this.allNodesData.filter(node => Number.isInteger(node.id) && node.id > 0).map(node => ({
             id: String(node.id),
             name: node.label || node.ip_address || node.ip || `Device ${node.id}`,
             ip: node.ip_address || node.ip,
             type: node.device_type || 'unknown',
-            node_type: node.node_type,
-            subnet: node.subnet,
+            group: node.device_group,
+            room: node.room_location,
+            isGateway: node.is_gateway === true,
+            vendor: node.vendor,
             status: node.status || 'unknown',
             response_time: node.response_time,
             last_seen: node.last_seen,
-            uptime: node.uptime_percentage,
             alerts_count: node.active_alerts || 0,
-            color: node.color || colorFor(node.status),
-            size: typeof node.size === 'number' ? node.size : (sizeMap[node.size] || 14),
+            color: colorFor(node.status),
             icon: node.icon || iconMap[node.device_type] || iconMap.unknown,
-            x: Math.random() * this.width,
-            y: Math.random() * this.height
-        }));
+        })).sort((a, b) => Number(b.isGateway) - Number(a.isGateway) ||
+            a.name.localeCompare(b.name) || Number(a.id) - Number(b.id));
         this.nodes = this.mappedNodes;
         const known = new Set(this.nodes.map(n => n.id));
         this.mappedLinks = this.allLinksData
-            .filter(edge => known.has(String(edge.source)) && known.has(String(edge.target)))
+            .filter(edge => known.has(String(edge.source)) && known.has(String(edge.target)) &&
+                ['parent_child', 'latency_peer'].includes(edge.type))
             .map(edge => ({
                 source: String(edge.source),
                 target: String(edge.target),
                 type: edge.type,
                 label: edge.label,
                 strength: typeof edge.strength === 'number' ? edge.strength : (strengthMap[edge.strength] || 1),
-                color: edge.color || (edge.type === 'parent_child' ? '#8ab4f8' : '#999')
+                color: edge.type === 'parent_child' ? 'var(--focus)' : 'var(--muted-ink)'
             }));
-        this.links = this.mappedLinks.map(l => ({ ...l }));
-
-        console.log(`Processed ${this.nodes.length} nodes and ${this.links.length} links`);
     }
 
-    updateStats(data) {
-        const total = this.nodes.length;
-        const online = this.nodes.filter(n => n.status === 'up' || n.status === 'warning').length;
-        const offline = this.nodes.filter(n => n.status === 'down').length;
-        const alerts = this.nodes.reduce((sum, n) => sum + (n.alerts_count || 0), 0);
+    groupLabel(node) {
+        return node.isGateway ? 'Gateway' : node.group || mapTypeLabels[node.type] || 'Other devices';
+    }
 
-        d3.select('#overview-total').text(total);
-        d3.select('#overview-up').text(online);
-        d3.select('#overview-down').text(offline);
-        d3.select('#overview-alerts').text(alerts);
+    groupedNodes() {
+        const key = node => node.isGateway ? 'gateway:' : node.group ? `group:${node.group}` : `type:${node.type}`;
+        return d3.groups(this.nodes, key)
+            .sort((a, b) => Number(b[0] === 'gateway:') - Number(a[0] === 'gateway:') ||
+                this.groupLabel(a[1][0]).localeCompare(this.groupLabel(b[1][0])))
+            .map(([id, nodes]) => [id, this.groupLabel(nodes[0]), nodes.sort((a, b) =>
+                a.name.localeCompare(b.name) || Number(a.id) - Number(b.id))]);
+    }
+
+    renderDeviceList() {
+        const list = document.getElementById('map-device-list');
+        const open = new Set([...list.querySelectorAll('details[open]')].map(el => el.dataset.group));
+        const firstRender = !list.childElementCount;
+        const search = document.getElementById('map-search').value.trim();
+        const labels = {up: 'Online', down: 'Offline', warning: 'Slow replies', unknown: 'Unknown'};
+        document.getElementById('map-matches').textContent = `${this.nodes.length} of ${this.mappedNodes.length} devices shown`;
+        list.replaceChildren(...this.groupedNodes().map(([key, title, nodes], index) => {
+            const group = document.createElement('details');
+            group.dataset.group = key;
+            group.open = Boolean(search || key === 'gateway:' || open.has(key) || (firstRender && index === 0));
+            const summary = document.createElement('summary');
+            summary.textContent = `${title} (${nodes.length})`;
+            const devices = document.createElement('ul');
+            for (const node of nodes) {
+                const item = document.createElement('li');
+                const link = document.createElement('a');
+                link.href = `/device/${node.id}`;
+                const meta = document.createElement('small');
+                meta.textContent = [node.ip, labels[node.status], node.room].filter(Boolean).join(' · ');
+                link.append(node.name, meta);
+                item.append(link);
+                devices.append(item);
+            }
+            group.append(summary, devices);
+            return group;
+        }));
     }
 
     renderGraph() {
-        // Clear existing elements
-        this.linkGroup.selectAll("*").remove();
-        this.nodeGroup.selectAll("*").remove();
-        this.labelGroup.selectAll("*").remove();
-
-        if (this.nodes.length === 0) {
+        this.clearNodeSelection();
+        this.simulation?.stop();
+        for (const layer of [this.linkGroup, this.nodeGroup, this.labelGroup, this.groupLabelGroup]) {
+            layer.selectAll('*').remove();
+        }
+        this.container.selectAll('.empty-state').remove();
+        if (!this.nodes.length) {
             this.showEmptyState();
             return;
         }
 
-        // Create force simulation based on selected layout
         this.createLayout();
-
-        // Render links
         this.renderLinks();
-
-        // Render nodes
         this.renderNodes();
-
-        // Render labels
         this.renderLabels();
-
-        // Start simulation
-        if (this.simulation) {
-            this.simulation.nodes(this.nodes);
-
-            if (this.simulation.force("link")) {
-                this.simulation.force("link").links(this.links);
-            }
-
-            this.simulation.alpha(1).restart();
+        this.updatePositions();
+        if (this.selectedLayout === 'force') this.simulation.alpha(1).restart();
+        else {
+            this.simulation.stop();
+            this.zoomToFit(0);
         }
     }
 
@@ -1924,33 +809,24 @@ class NetworkTopology {
     }
 
     createHierarchicalLayout() {
-        // Group nodes by type for hierarchical layout
-        const typeGroups = {};
-        this.nodes.forEach(node => {
-            if (!typeGroups[node.type]) {
-                typeGroups[node.type] = [];
-            }
-            typeGroups[node.type].push(node);
-        });
-
-        const types = Object.keys(typeGroups);
-        const levelHeight = this.height / (types.length + 1);
-
-        types.forEach((type, typeIndex) => {
-            const nodes = typeGroups[type];
-            const levelY = levelHeight * (typeIndex + 1);
-
-            nodes.forEach((node, nodeIndex) => {
-                node.x = (this.width / (nodes.length + 1)) * (nodeIndex + 1);
-                node.y = levelY;
-                node.fx = node.x;
-                node.fy = node.y;
+        const columns = Math.max(2, Math.floor(this.width / 105));
+        const rowHeight = 62;
+        let top = 24;
+        for (const [key, name, nodes] of this.groupedNodes()) {
+            const gateway = key === 'gateway:';
+            this.groupLabelGroup.append('text').attr('x', 20).attr('y', top).text(name);
+            top += 27;
+            nodes.forEach((node, index) => {
+                const count = Math.min(columns, nodes.length - Math.floor(index / columns) * columns);
+                const x = gateway ? this.width / 2 : this.width * (index % columns + 1) / (count + 1);
+                node.x = node.fx = x;
+                node.y = node.fy = top + Math.floor(index / columns) * rowHeight;
             });
-        });
-
-        this.simulation = d3.forceSimulation(this.nodes)
-            .force("link", d3.forceLink(this.links).id(d => d.id))
-            .on("tick", () => this.updatePositions());
+            top += Math.ceil(nodes.length / columns) * rowHeight + 8;
+        }
+        this.simulation = d3.forceSimulation(this.nodes).stop()
+            .force('link', d3.forceLink(this.links).id(node => node.id))
+            .on('tick', () => this.updatePositions());
     }
 
     createGridLayout() {
@@ -1976,10 +852,11 @@ class NetworkTopology {
         const links = this.linkGroup.selectAll("line")
             .data(this.links)
             .enter().append("line")
-            .attr("stroke", "#666")
+            .attr("stroke", d => d.color)
             .attr("stroke-width", d => Math.sqrt(d.strength || 1))
-            .attr("stroke-opacity", 0.6)
-            .attr("stroke-dasharray", d => d.type === 'wireless' ? "5,5" : null);
+            .attr("stroke-opacity", 0.55)
+            .attr("stroke-dasharray", d => d.type === 'latency_peer' ? '2,3' : '7,4')
+            .append('title').text(d => d.type === 'latency_peer' ? 'Inferred: similar latency' : 'Inferred: gateway dependency');
     }
 
     renderNodes() {
@@ -2002,10 +879,9 @@ class NetworkTopology {
         const labels = this.labelGroup.selectAll("text")
             .data(this.nodes)
             .enter().append("text")
-            .text(d => d.name)
+            .text(d => d.name.length > 16 ? d.name.slice(0, 15) + '…' : d.name)
             .attr("font-size", "12px")
             .attr("font-family", "Arial, sans-serif")
-            .attr("fill", "#ffffff")
             .attr("text-anchor", "middle")
             .attr("dy", ".35em")
             .style("pointer-events", "none")
@@ -2029,36 +905,15 @@ class NetworkTopology {
     }
 
     getNodeRadius(node) {
-        const baseRadius = 8;
-        const alertMultiplier = node.alerts_count > 0 ? 1.5 : 1;
-        return baseRadius * alertMultiplier;
+        return node.isGateway ? 13 : node.alerts_count ? 10 : 7;
     }
 
     getNodeColor(node) {
-        // First priority: Use API-provided color (already correct Bootstrap colors)
-        if (node.color) {
-            return node.color;
-        }
-
-        // Fallback: Map API status values to colors
-        switch (node.status) {
-            case 'up':
-            case 'online':
-                return '#28a745'; // Bootstrap green
-            case 'down':
-            case 'offline':
-                return '#dc3545'; // Bootstrap red
-            case 'warning':
-            case 'scanning':
-            case 'unknown':
-                return '#ffc107'; // Bootstrap yellow
-            default:
-                return '#6c757d'; // Bootstrap gray
-        }
+        return node.color;
     }
 
     getNodeBorderColor(node) {
-        return node.alerts_count > 0 ? '#ffffff' : 'none';
+        return node.alerts_count > 0 ? 'var(--ink)' : 'none';
     }
 
     createDragBehavior() {
@@ -2101,10 +956,10 @@ class NetworkTopology {
                 <div class="modal-dialog modal-lg">
                     <div class="modal-content">
                         <div class="modal-header">
-                            <h5 class="modal-title text-gradient-primary">
+                            <h5 class="modal-title">
                                 <i class="bi bi-hdd me-2"></i>${escapeHtml(node.name)}
                             </h5>
-                            <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
                         </div>
                         <div class="modal-body">
                             <div class="row">
@@ -2124,8 +979,7 @@ class NetworkTopology {
                                 <div class="col-md-6">
                                     <h6>Performance Metrics</h6>
                                     <table class="table table-sm">
-                                        <tr><td><strong>Response Time:</strong></td><td>${node.response_time ? `${node.response_time.toFixed(1)}ms` : 'N/A'}</td></tr>
-                                        <tr><td><strong>Uptime:</strong></td><td>${node.uptime ? `${node.uptime.toFixed(1)}%` : 'N/A'}</td></tr>
+                                        <tr><td><strong>Response Time:</strong></td><td>${Number.isFinite(node.response_time) ? `${node.response_time.toFixed(1)} ms` : 'N/A'}</td></tr>
                                         <tr><td><strong>Last Seen:</strong></td><td>${node.last_seen ? new Date(node.last_seen).toLocaleString() : 'Unknown'}</td></tr>
                                         <tr><td><strong>Active Alerts:</strong></td><td>${node.alerts_count || 0}</td></tr>
                                     </table>
@@ -2134,9 +988,7 @@ class NetworkTopology {
                         </div>
                         <div class="modal-footer">
                             <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Close</button>
-                            <button type="button" class="btn btn-primary-modern" onclick="window.open('/device/${node.id}', '_blank')">
-                                <i class="bi bi-box-arrow-up-right me-2"></i>Full Details
-                            </button>
+                            <a class="btn btn-primary" href="/device/${node.id}">View device</a>
                         </div>
                     </div>
                 </div>
@@ -2166,10 +1018,8 @@ class NetworkTopology {
         tooltip.select("#tooltip-name").text(node.name);
         tooltip.select("#tooltip-ip").text(node.ip);
         tooltip.select("#tooltip-type").text(node.type);
-        tooltip.select("#tooltip-response").text(node.response_time ? `${node.response_time.toFixed(1)}ms` : '-');
-        tooltip.select("#tooltip-uptime").text(node.uptime ? `${node.uptime.toFixed(1)}%` : '-');
+        tooltip.select("#tooltip-response").text(Number.isFinite(node.response_time) ? `${node.response_time.toFixed(1)} ms` : '-');
         tooltip.select("#tooltip-last-seen").text(node.last_seen ? new Date(node.last_seen).toLocaleDateString() : '-');
-        tooltip.select("#tooltip-mac").text(node.mac || '-');
 
         // Update status badge
         const statusBadge = tooltip.select("#tooltip-status");
@@ -2208,66 +1058,50 @@ class NetworkTopology {
         return icons[type] || icons.unknown;
     }
 
-    async pingDevices(filter) {
-        let devicesToPing = [];
-
-        if (filter === 'all') {
-            devicesToPing = this.nodes;
-        } else if (filter.startsWith('type-')) {
-            const type = filter.replace('type-', '');
-            devicesToPing = this.nodes.filter(n => n.type === type);
-        }
-
-        if (devicesToPing.length === 0) {
-            this.showAlert('No devices to ping', 'warning');
+    async pingDevices() {
+        if (this.pinging) return;
+        const devices = [...this.nodes];
+        if (!devices.length) {
+            showToast('No visible devices to ping', 'warning');
             return;
         }
-
-        // Show ping progress modal
-        this.showPingProgress(devicesToPing);
-
-        // Ping devices sequentially
-        for (let i = 0; i < devicesToPing.length; i++) {
-            const device = devicesToPing[i];
-            this.updatePingProgress(i, devicesToPing.length);
-
-            try {
-                const result = await this.pingDevice(device);
-                this.addPingResult(device, result);
-            } catch (error) {
-                this.addPingResult(device, { success: false, error: error.message });
-            }
-
-            // Small delay between pings
-            await new Promise(resolve => setTimeout(resolve, 100));
-        }
-
-        this.completePingOperation(devicesToPing.length);
-    }
-
-    async pingDevice(device) {
-        const response = await fetch(`/api/devices/${device.id}/ping`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({})
-        });
-
-        if (!response.ok) {
-            throw new Error(`HTTP ${response.status}`);
-        }
-
-        return await response.json();
-    }
-
-    showPingProgress(devices) {
-        const modal = new bootstrap.Modal(document.getElementById('pingProgressModal'));
-        modal.show();
-
+        this.pinging = true;
+        const element = document.getElementById('pingProgressModal');
+        const controller = new AbortController();
+        const cancel = () => controller.abort();
+        element.addEventListener('hide.bs.modal', cancel, {once: true});
+        const modal = bootstrap.Modal.getOrCreateInstance(element);
         d3.select('#ping-operation-title').text(`Pinging ${devices.length} devices`);
         d3.select('#ping-progress-text').text(`0 / ${devices.length}`);
         d3.select('#ping-progress-bar').style('width', '0%');
         d3.select('#ping-results').html('');
         d3.select('#ping-summary').style('display', 'none');
+        modal.show();
+
+        try {
+            for (const [i, device] of devices.entries()) {
+                if (controller.signal.aborted) return;
+                let result;
+                try {
+                    const response = await fetch(`/api/devices/${device.id}/ping`, {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: '{}',
+                        signal: controller.signal,
+                    });
+                    result = response.ok ? await response.json() : {success: false};
+                } catch {
+                    result = {success: false};
+                }
+                if (controller.signal.aborted) return;
+                this.addPingResult(device, result);
+                this.updatePingProgress(i, devices.length);
+            }
+            this.completePingOperation(devices.length);
+        } finally {
+            element.removeEventListener('hide.bs.modal', cancel);
+            this.pinging = false;
+        }
     }
 
     updatePingProgress(current, total) {
@@ -2285,7 +1119,7 @@ class NetworkTopology {
                 </div>
                 <div>
                     ${result.success ?
-                        `<span class="badge bg-success">${result.response_time}ms</span>` :
+                        `<span class="badge bg-success">${escapeHtml(result.response_time)} ms</span>` :
                         `<span class="badge bg-danger">Failed</span>`
                     }
                 </div>
@@ -2310,8 +1144,8 @@ class NetworkTopology {
         console.log(`Switching to ${layout} layout`);
 
         // Update active state of layout buttons
-        d3.selectAll('[data-layout]').classed('active', false);
-        d3.select(`[data-layout="${layout}"]`).classed('active', true);
+        d3.selectAll('[data-layout]').classed('active', false).attr('aria-current', null);
+        d3.select(`[data-layout="${layout}"]`).classed('active', true).attr('aria-current', 'true');
 
         // Clear fixed positions if switching from non-force layout
         if (layout === 'force') {
@@ -2342,23 +1176,24 @@ class NetworkTopology {
 
         // Subset the nodes processData() built (same fields, colours, sizes and positions)
         const mapped = this.mappedNodes || [];
-        this.nodes = mapped.filter(node => statusFilters[node.status] !== false && typeFilters[node.type] !== false);
+        const search = document.getElementById('map-search').value.trim().toLowerCase();
+        this.nodes = mapped.filter(node => statusFilters[node.status] !== false && typeFilters[node.type] !== false &&
+            (!search || [node.name, node.ip, node.group, node.room, this.groupLabel(node)]
+                .some(value => value?.toLowerCase().includes(search))));
 
         // Links between visible nodes; the force layout replaces ids with node objects, so copy from the originals
         const visibleNodeIds = new Set(this.nodes.map(n => n.id));
+        const peers = document.getElementById('map-show-peers').checked;
         this.links = (this.mappedLinks || [])
-            .filter(link => visibleNodeIds.has(String(link.source)) && visibleNodeIds.has(String(link.target)))
-            .map(l => ({ ...l }));
+            .filter(link => visibleNodeIds.has(link.source) && visibleNodeIds.has(link.target) &&
+                (link.type !== 'latency_peer' || peers))
+            .map(link => ({ ...link }));
 
-        console.log(`Filtered to ${this.nodes.length} nodes and ${this.links.length} links`);
-
-        // Re-render
+        if (this.mappedNodes) this.renderDeviceList();
         this.renderGraph();
     }
 
     refreshData() {
-        console.log("Refreshing topology data...");
-        this.retryCount = 0;
         this.loadData(true);
     }
 
@@ -2395,23 +1230,17 @@ class NetworkTopology {
             .call(this.zoomBehavior.scaleBy, factor);
     }
 
-    zoomToFit() {
-        if (this.nodes.length === 0) return;
-
+    zoomToFit(duration = 400) {
+        if (!this.nodes.length) return;
         const bounds = this.getNodeBounds();
-        const width = bounds.width;
-        const height = bounds.height;
-        const midX = bounds.x + width / 2;
-        const midY = bounds.y + height / 2;
-
-        if (width === 0 || height === 0) return;
-
-        const scale = 0.9 / Math.max(width / this.width, height / this.height);
+        const width = bounds.width + 65;
+        const height = bounds.height + 90;
+        const midX = bounds.x + bounds.width / 2;
+        const midY = bounds.y + bounds.height / 2;
+        const scale = Math.min(1, 0.95 / Math.max(width / this.width, height / this.height));
         const translate = [this.width / 2 - scale * midX, this.height / 2 - scale * midY];
-
-        this.svg.transition()
-            .duration(750)
-            .call(this.zoomBehavior.transform, d3.zoomIdentity.translate(translate[0], translate[1]).scale(scale));
+        const view = duration ? this.svg.transition().duration(duration) : this.svg;
+        view.call(this.zoomBehavior.transform, d3.zoomIdentity.translate(...translate).scale(scale));
     }
 
     getNodeBounds() {
@@ -2431,98 +1260,39 @@ class NetworkTopology {
     resize() {
         const containerRect = document.getElementById(this.containerId).getBoundingClientRect();
         this.width = containerRect.width || 800;
-        this.height = 600;
+        this.height = Math.min(580, Math.max(340, this.width * .78));
 
         this.svg
             .attr("width", this.width)
             .attr("height", this.height);
 
-        // Update force centers if using force layout
         if (this.simulation && this.selectedLayout === 'force') {
-            this.simulation.force("center", d3.forceCenter(this.width / 2, this.height / 2));
+            this.simulation.force('center', d3.forceCenter(this.width / 2, this.height / 2));
             this.simulation.alpha(0.3).restart();
-        }
+        } else if (this.nodes.length) this.renderGraph();
 
         console.log(`Resized to ${this.width} x ${this.height}`);
     }
 
     showLoading(show) {
-        d3.select('#loading-indicator').style('display', show ? 'block' : 'none');
-        d3.select('#network-graph').style('display', show ? 'none' : 'block');
+        document.getElementById('loading-indicator').hidden = !show;
     }
 
     hideError() {
-        d3.select('#error-state').style('display', 'none');
+        document.getElementById('error-state').hidden = true;
     }
 
-    showError(message) {
-        d3.select('#error-state').style('display', 'block');
-        d3.select('#network-graph').style('display', 'none');
-        d3.select('#error-state .alert').text(`Error: ${message}`);
+    showError() {
+        document.getElementById('error-state').hidden = false;
+        document.getElementById('map-updated').textContent = this.mappedNodes
+            ? 'Refresh failed. Showing the previous map.' : 'Network map unavailable.';
     }
 
     showEmptyState() {
-        this.container.append('div')
-            .attr('class', 'empty-state')
-            .style('text-align', 'center')
-            .style('padding', '4rem')
-            .html(`
-                <div class="text-muted">
-                    <i class="bi bi-diagram-3" style="font-size: 3rem; opacity: 0.5;"></i>
-                    <h5 class="mt-3">No network data available</h5>
-                    <p>Start by scanning your network or adding devices manually.</p>
-                </div>
-            `);
+        this.container.append('p').attr('class', 'empty-state map-muted m-3')
+            .text(this.mappedNodes?.length ? 'No devices match the current filters.' : 'No devices have been mapped yet.');
     }
 
-    showAlert(message, type = 'info') {
-        // Create toast notification
-        const toast = d3.select('body').append('div')
-            .attr('class', `toast align-items-center text-white bg-${type} border-0`)
-            .attr('role', 'alert')
-            .style('position', 'fixed')
-            .style('top', '20px')
-            .style('right', '20px')
-            .style('z-index', '1055')
-            .html(`
-                <div class="d-flex">
-                    <div class="toast-body">${message}</div>
-                    <button type="button" class="btn-close btn-close-white me-2 m-auto"></button>
-                </div>
-            `);
-
-        // Initialize and show toast
-        const toastElement = toast.node();
-        const bsToast = new bootstrap.Toast(toastElement);
-        bsToast.show();
-
-        // Remove after hiding
-        toastElement.addEventListener('hidden.bs.toast', () => {
-            toast.remove();
-        });
-    }
-
-    getDebugInfo() {
-        return {
-            containerId: this.containerId,
-            width: this.width,
-            height: this.height,
-            nodeCount: this.nodes.length,
-            linkCount: this.links.length,
-            selectedLayout: this.selectedLayout,
-            isFullscreen: this.isFullscreen,
-            retryCount: this.retryCount,
-            simulationRunning: this.simulation ? this.simulation.alpha() > 0 : false,
-
-            // Browser info
-            userAgent: navigator.userAgent,
-            apiEndpoint: '/api/analytics/topology/visualization',
-            containerId: this.containerId,
-            d3Available: typeof d3 !== 'undefined',
-            nodeCount: this.allNodesData?.length || 0,
-            linkCount: this.allLinksData?.length || 0
-        };
-    }
 }
 
 // Initialize when DOM is ready

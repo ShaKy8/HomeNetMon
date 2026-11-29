@@ -4,398 +4,63 @@
 
 {% block extra_css %}
 <style>
-/* Settings-specific styles */
-
-/* Settings Layout */
 .settings-container {
     display: grid;
-    grid-template-columns: 250px 1fr;
-    gap: 2rem;
-    margin-bottom: 2rem;
+    grid-template-columns: minmax(9rem, 12rem) minmax(0, 1fr);
+    gap: 1.25rem;
+    max-width: 72rem;
 }
 
-/* Settings Navigation */
 .settings-nav {
-    position: sticky;
-    top: 6rem;
-    height: fit-content;
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 12px;
-    padding: 1rem;
-    backdrop-filter: blur(20px);
-}
-:where([data-bs-theme="light"]) .settings-nav {
-    background-color: rgba(255, 255, 255, 0.8);
-    border: 1px solid rgba(0, 0, 0, 0.1);
+    align-self: start;
+    display: grid;
+    gap: .25rem;
 }
 
 .settings-nav-item {
     display: flex;
+    gap: .55rem;
     align-items: center;
-    gap: 0.75rem;
-    padding: 0.75rem 1rem;
-    color: rgba(255, 255, 255, 0.7);
+    min-height: 44px;
+    padding: .55rem .75rem;
+    border-radius: .4rem;
+    color: var(--ink);
     text-decoration: none;
-    border-radius: 8px;
-    transition: all 0.3s ease;
-    margin-bottom: 0.25rem;
-    font-weight: 500;
-}
-:where([data-bs-theme="light"]) .settings-nav-item {
-    color: rgba(0, 0, 0, 0.8);
 }
 
-.settings-nav-item:hover {
-    background: rgba(255, 255, 255, 0.1);
-    color: rgba(255, 255, 255, 0.9);
-    transform: translateX(4px);
-}
-:where([data-bs-theme="light"]) .settings-nav-item:hover {
-    background-color: rgba(0, 0, 0, 0.08);
-    color: rgba(0, 0, 0, 0.9);
+.settings-nav-item:is(:hover, [aria-current="location"]) {
+    background: var(--soft-active);
+    color: var(--focus);
 }
 
-.settings-nav-item.active {
-    background: rgba(59, 130, 246, 0.2);
-    color: #ffffff;
-    border: 1px solid rgba(59, 130, 246, 0.3);
-}
-:where([data-bs-theme="light"]) .settings-nav-item.active {
-    color: #1e293b;
-}
-
-.settings-nav-item i {
-    font-size: 1.1rem;
-    opacity: 0.8;
-}
-
-/* Settings Content */
 .settings-content {
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 12px;
-    padding: 2rem;
-    backdrop-filter: blur(20px);
-}
-:where([data-bs-theme="light"]) .settings-content {
-    background-color: rgba(255, 255, 255, 0.8);
-    border: 1px solid rgba(0, 0, 0, 0.1);
+    min-width: 0;
+    padding: clamp(1rem, 2.5vw, 2rem);
+    border: 1px solid var(--line);
+    border-radius: .6rem;
+    background: var(--surface);
 }
 
-.settings-section {
-    display: none;
-}
+.settings-section { display: none; }
+.settings-section.active { display: block; }
+.settings-content .form-group { margin-bottom: 1rem; }
+.settings-content .form-text { color: var(--muted-ink); }
+.settings-content input { min-width: 0; }
+.settings-content .input-group > .btn-group { flex-wrap: wrap; }
+.settings-content .input-group .btn { color: var(--focus); border-color: var(--line); }
+.settings-content .input-group .btn:hover { background: var(--soft-active); }
+.settings-content :is(.form-control, .btn, .btn-modern) { min-height: 44px; }
+.settings-content :is(h2, h3) { color: var(--ink); }
+.settings-content .settings-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: .5rem; }
+.settings-status, .channel-test-result { color: var(--muted-ink); }
+.settings-status:is([data-state="error"], [data-state="dirty"]), .channel-test-result[data-state="error"],
+.settings-field-error { color: var(--attention); }
+.settings-status[data-state="saved"], .channel-test-result[data-state="saved"] { color: var(--good); }
+.settings-danger { border-top: 1px solid var(--line); margin-top: 1.5rem; padding-top: 1rem; }
 
-.settings-section.active {
-    display: block;
-    animation: fadeIn 0.3s ease-in-out;
-}
-
-@keyframes fadeIn {
-    from { opacity: 0; transform: translateY(10px); }
-    to { opacity: 1; transform: translateY(0); }
-}
-
-.section-title {
-    font-size: 1.75rem;
-    font-weight: 300;
-    margin-bottom: 1.5rem;
-    color: #ffffff;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-    padding-bottom: 0.75rem;
-}
-:where([data-bs-theme="light"]) .section-title {
-    color: #1e293b;
-    border-bottom: 1px solid rgba(0, 0, 0, 0.1);
-}
-
-/* Form Groups */
-.form-group {
-    margin-bottom: 1.5rem;
-}
-
-.form-group:last-child {
-    margin-bottom: 0;
-}
-
-.form-text {
-    font-size: 0.875rem;
-    color: rgba(255, 255, 255, 0.6);
-    margin-top: 0.5rem;
-    line-height: 1.4;
-}
-:where([data-bs-theme="light"]) .form-text {
-    color: rgba(0, 0, 0, 0.7);
-}
-
-/* Input Groups */
-.input-group {
-    display: flex;
-    align-items: stretch;
-    gap: 0;
-}
-
-.input-group .form-control {
-    border-top-right-radius: 0;
-    border-bottom-right-radius: 0;
-    border-right: none;
-}
-
-.input-group .btn-group {
-    display: flex;
-}
-
-.input-group .btn-group .btn {
-    border-top-left-radius: 0;
-    border-bottom-left-radius: 0;
-    border-left: none;
-    background: rgba(255, 255, 255, 0.1);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    color: rgba(255, 255, 255, 0.8);
-    padding: 0.5rem 0.75rem;
-    font-size: 0.8rem;
-    transition: all 0.3s ease;
-}
-:where([data-bs-theme="light"]) .input-group .btn-group .btn {
-    background-color: rgba(255, 255, 255, 0.8);
-    border: 1px solid rgba(0, 0, 0, 0.2);
-    color: rgba(0, 0, 0, 0.9);
-}
-
-.input-group .btn-group .btn:hover {
-    background: rgba(255, 255, 255, 0.2);
-    color: #ffffff;
-}
-:where([data-bs-theme="light"]) .input-group .btn-group .btn:hover {
-    background-color: rgba(0, 0, 0, 0.12);
-    color: #1e293b;
-}
-
-.input-group .btn-group .btn:not(:last-child) {
-    border-right: 1px solid rgba(255, 255, 255, 0.1);
-}
-:where([data-bs-theme="light"]) .input-group .btn-group .btn:not(:last-child) {
-    border-right: 1px solid rgba(0, 0, 0, 0.2);
-}
-
-/* Info Cards */
-.info-card {
-    background: rgba(59, 130, 246, 0.1);
-    border: 1px solid rgba(59, 130, 246, 0.3);
-    border-radius: 12px;
-    padding: 1.25rem;
-    margin-bottom: 1.5rem;
-}
-
-.info-card h6 {
-    color: #93c5fd;
-    margin-bottom: 0.75rem;
-    font-weight: 600;
-}
-:where([data-bs-theme="light"]) .info-card h6 {
-    color: #2563eb;
-}
-
-.info-card p {
-    color: rgba(255, 255, 255, 0.8);
-    margin-bottom: 0.5rem;
-}
-:where([data-bs-theme="light"]) .info-card p {
-    color: rgba(0, 0, 0, 0.9);
-}
-
-.info-card ul {
-    color: rgba(255, 255, 255, 0.7);
-    padding-left: 1.25rem;
-}
-:where([data-bs-theme="light"]) .info-card ul {
-    color: rgba(0, 0, 0, 0.8);
-}
-
-.info-card ul li {
-    margin-bottom: 0.25rem;
-}
-
-.alert-info {
-    background: rgba(59, 130, 246, 0.1);
-    border-color: rgba(59, 130, 246, 0.3);
-}
-
-.alert-warning {
-    background: rgba(245, 158, 11, 0.1);
-    border-color: rgba(245, 158, 11, 0.3);
-}
-
-.alert-warning h6 {
-    color: #fcd34d;
-}
-:where([data-bs-theme="light"]) .alert-warning h6 {
-    color: #d97706;
-}
-
-.alert-success {
-    background: rgba(34, 197, 94, 0.1);
-    border-color: rgba(34, 197, 94, 0.3);
-}
-
-.alert-success h6 {
-    color: #86efac;
-}
-:where([data-bs-theme="light"]) .alert-success h6 {
-    color: #15803d;
-}
-
-/* Toggle Switches */
-.form-check {
-    display: flex;
-    align-items: center;
-    margin-bottom: 1rem;
-}
-
-.form-check-input {
-    width: 3rem;
-    height: 1.5rem;
-    background: rgba(255, 255, 255, 0.1);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    border-radius: 0.75rem;
-    margin-right: 0.75rem;
-    cursor: pointer;
-    transition: all 0.3s ease;
-}
-:where([data-bs-theme="light"]) .form-check-input {
-    background-color: rgba(255, 255, 255, 0.8);
-    border: 1px solid rgba(0, 0, 0, 0.2);
-}
-
-.form-check-input:checked {
-    background: rgba(34, 197, 94, 0.3);
-    border-color: rgba(34, 197, 94, 0.5);
-}
-
-.form-check-label {
-    color: rgba(255, 255, 255, 0.8);
-    font-weight: 500;
-    cursor: pointer;
-}
-:where([data-bs-theme="light"]) .form-check-label {
-    color: rgba(0, 0, 0, 0.9);
-}
-
-/* Button Groups */
-.btn-group {
-    display: flex;
-    gap: 0.5rem;
-}
-
-.btn-group .btn {
-    flex: 1;
-}
-
-/* Action Buttons */
-.settings-actions {
-    display: flex;
-    gap: 1rem;
-    justify-content: flex-end;
-    margin-top: 2rem;
-    padding-top: 1.5rem;
-    border-top: 1px solid rgba(255, 255, 255, 0.1);
-}
-:where([data-bs-theme="light"]) .settings-actions {
-    border-top: 1px solid rgba(0, 0, 0, 0.1);
-}
-
-/* Status Indicators */
-.status-indicator {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.5rem 1rem;
-    border-radius: 8px;
-    font-size: 0.875rem;
-    font-weight: 500;
-}
-
-.status-connected {
-    background: rgba(34, 197, 94, 0.2);
-    color: #86efac;
-    border: 1px solid rgba(34, 197, 94, 0.3);
-}
-:where([data-bs-theme="light"]) .status-connected {
-    color: #15803d;
-}
-
-.status-disconnected {
-    background: rgba(239, 68, 68, 0.2);
-    color: #fca5a5;
-    border: 1px solid rgba(239, 68, 68, 0.3);
-}
-:where([data-bs-theme="light"]) .status-disconnected {
-    color: #dc2626;
-}
-
-/* Responsive Design */
-@media (max-width: 768px) {
-    .settings-container {
-        grid-template-columns: 1fr;
-        gap: 1rem;
-    }
-
-    .settings-nav {
-        position: static;
-        display: flex;
-        overflow-x: auto;
-        padding: 0.75rem;
-        gap: 0.5rem;
-    }
-
-    .settings-nav-item {
-        white-space: nowrap;
-        margin-bottom: 0;
-        flex-shrink: 0;
-    }
-
-    .settings-content {
-        padding: 1.5rem;
-    }
-
-    .settings-actions {
-        flex-direction: column;
-    }
-
-    .input-group {
-        flex-direction: column;
-        gap: 0.5rem;
-    }
-
-    .input-group .form-control {
-        border-radius: 12px;
-        border: 1px solid rgba(255, 255, 255, 0.1);
-    }
-    :where([data-bs-theme="light"]) .input-group .form-control {
-        border: 1px solid rgba(0, 0, 0, 0.2);
-    }
-
-    .input-group .btn-group {
-        justify-content: center;
-    }
-
-    .input-group .btn-group .btn {
-        border-radius: 8px;
-        border: 1px solid rgba(255, 255, 255, 0.2);
-    }
-    :where([data-bs-theme="light"]) .input-group .btn-group .btn {
-        border: 1px solid rgba(0, 0, 0, 0.2);
-    }
-}
-
-/* The features list on the About tab (was an inline style). */
-.settings-feature-list {
-    color: rgba(255, 255, 255, 0.8);
-    line-height: 1.6;
-}
-:where([data-bs-theme="light"]) .settings-feature-list {
-    color: rgba(0, 0, 0, 0.9);
+@media (max-width: 800px) {
+    .settings-container { grid-template-columns: minmax(0, 1fr); }
+    .settings-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>
 {% endblock %}
@@ -403,391 +68,321 @@
 {% block content %}
 <!-- Header -->
 <div class="page-header">
-    <h1 class="page-title">⚙️ Settings</h1>
-    <p class="page-subtitle">Configure HomeNetMon to monitor your network the way you want</p>
+    <h1 class="page-title">Settings</h1>
 </div>
 
 <!-- Settings Layout -->
 <div class="settings-container">
-    <!-- Settings Navigation -->
-    <div class="settings-nav">
-        <a href="#network" class="settings-nav-item active" data-section="network">
-            <i class="bi bi-router"></i>
-            Network
-        </a>
-        <a href="#interface" class="settings-nav-item" data-section="interface">
-            <i class="bi bi-palette"></i>
-            Interface
+    <nav class="settings-nav" aria-label="Settings sections">
+        <a href="#network" class="settings-nav-item" data-section="network" aria-current="location">
+            <i class="bi bi-router" aria-hidden="true"></i> Monitoring
         </a>
         <a href="#alerts" class="settings-nav-item" data-section="alerts">
-            <i class="bi bi-bell"></i>
-            Alerts
+            <i class="bi bi-bell" aria-hidden="true"></i> Notifications
+        </a>
+        <a href="#interface" class="settings-nav-item" data-section="interface">
+            <i class="bi bi-palette" aria-hidden="true"></i> Appearance
         </a>
         <a href="#system" class="settings-nav-item" data-section="system">
-            <i class="bi bi-gear"></i>
-            System
+            <i class="bi bi-wrench" aria-hidden="true"></i> Maintenance
         </a>
-        <a href="#history" class="settings-nav-item" data-section="history">
-            <i class="bi bi-clock-history"></i> History
-        </a>
-        <a href="#about" class="settings-nav-item" data-section="about">
-            <i class="bi bi-info-circle"></i>
-            About
-        </a>
-    </div>
+    </nav>
 
     <!-- Settings Content -->
     <div class="settings-content">
         <!-- Network Settings -->
         <div class="settings-section active" id="network">
-            <h2 class="section-title">Network Configuration</h2>
+            <h2>Monitoring</h2>
 
             <form id="network-settings-form">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <div class="form-group">
-                    <label for="network-range" class="form-label">
-                        <i class="bi bi-globe me-2"></i>Network Range to Monitor
-                    </label>
-                    <div class="input-group">
-                        <input type="text" class="form-control" id="network-range" placeholder="192.168.86.0/24">
-                        <div class="btn-group">
-                            <button type="button" class="btn btn-sm" onclick="setNetworkRange('192.168.1.0/24')">192.168.1.x</button>
-                            <button type="button" class="btn btn-sm" onclick="setNetworkRange('192.168.86.0/24')">192.168.86.x</button>
-                            <button type="button" class="btn btn-sm" onclick="setNetworkRange('10.0.0.0/24')">10.0.0.x</button>
-                        </div>
-                    </div>
-                    <div class="form-text">
-                        CIDR notation for the network range to monitor (e.g., 192.168.1.0/24 monitors 192.168.1.1-254)
-                    </div>
-                </div>
-
-                <h3 class="h6 text-uppercase text-muted mt-4">Internet check</h3>
-                <div class="row g-3 mb-3">
-                    <div class="col-md-4">
-                        <label for="wan-check-target" class="form-label">External target</label>
-                        <input type="text" class="form-control" id="wan-check-target" placeholder="1.1.1.1">
-                    </div>
-                    <div class="col-md-3">
-                        <label for="wan-check-interval" class="form-label">Every (seconds)</label>
-                        <input type="number" class="form-control" id="wan-check-interval" min="30" max="3600" step="10">
-                    </div>
-                    <div class="col-md-2">
-                        <label for="wan-down-after" class="form-label">Alert after</label>
-                        <input type="number" class="form-control" id="wan-down-after" min="1" max="20" title="consecutive failed checks">
-                    </div>
-                    <div class="col-md-3">
-                        <label for="wan-gateway-ip" class="form-label">Gateway (blank = detect)</label>
-                        <input type="text" class="form-control" id="wan-gateway-ip" placeholder="auto">
-                    </div>
-                </div>
-
-                <div class="info-card alert-info">
-                    <h6><i class="bi bi-info-circle me-2"></i>Automatic Monitoring Settings</h6>
-                    <p class="mb-2">HomeNetMon continuously monitors your network in the background. Configure how frequently monitoring operations run:</p>
-                    <ul class="mb-0">
-                        <li><strong>Ping Interval:</strong> How often to check if devices are online</li>
-                        <li><strong>Scan Interval:</strong> How often to discover new devices</li>
-                    </ul>
-                </div>
-
-                <div class="row">
-                    <div class="col-md-6">
-                        <div class="form-group">
-                            <label for="ping-interval" class="form-label">
-                                <i class="bi bi-broadcast me-2"></i>Ping Interval (seconds)
-                            </label>
-                            <div class="input-group">
-                                <input type="number" class="form-control" id="ping-interval" min="30" max="3600">
-                                <div class="btn-group">
-                                    <button type="button" class="btn btn-sm" onclick="setPingInterval(300)">5m</button>
-                                    <button type="button" class="btn btn-sm" onclick="setPingInterval(600)">10m</button>
-                                    <button type="button" class="btn btn-sm" onclick="setPingInterval(1800)">30m</button>
-                                </div>
+                <fieldset id="network-fields" disabled>
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <div class="form-group">
+                        <label for="network-range" class="form-label">
+                            <i class="bi bi-globe me-2"></i>Network Range to Monitor
+                        </label>
+                        <div class="input-group">
+                            <input type="text" class="form-control" id="network-range" required placeholder="192.168.86.0/24">
+                            <div class="btn-group">
+                                <button type="button" class="btn btn-sm" onclick="setNetworkRange('192.168.1.0/24')">192.168.1.x</button>
+                                <button type="button" class="btn btn-sm" onclick="setNetworkRange('192.168.86.0/24')">192.168.86.x</button>
+                                <button type="button" class="btn btn-sm" onclick="setNetworkRange('10.0.0.0/24')">10.0.0.x</button>
                             </div>
-                            <div class="form-text">How often to ping all monitored devices (30-3600 seconds)</div>
+                        </div>
+                        <div class="form-text">
+                            CIDR notation for the network range to monitor (e.g., 192.168.1.0/24 monitors 192.168.1.1-254)
                         </div>
                     </div>
 
-                    <div class="col-md-6">
-                        <div class="form-group">
-                            <label for="scan-interval" class="form-label">
-                                <i class="bi bi-search me-2"></i>Scan Interval (seconds)
-                            </label>
-                            <div class="input-group">
-                                <input type="number" class="form-control" id="scan-interval" min="300" max="604800">
-                                <div class="btn-group">
-                                    <button type="button" class="btn btn-sm" onclick="setScanInterval(3600)">1h</button>
-                                    <button type="button" class="btn btn-sm" onclick="setScanInterval(21600)">6h</button>
-                                    <button type="button" class="btn btn-sm" onclick="setScanInterval(86400)">24h</button>
+                    <h3 class="h6 text-uppercase text-muted mt-4">Internet check</h3>
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-4">
+                            <label for="wan-check-target" class="form-label">External target</label>
+                            <input type="text" class="form-control" id="wan-check-target" required placeholder="1.1.1.1">
+                        </div>
+                        <div class="col-md-3">
+                            <label for="wan-check-interval" class="form-label">Every (seconds)</label>
+                            <input type="number" class="form-control" id="wan-check-interval" required min="30" max="3600">
+                        </div>
+                        <div class="col-md-2">
+                            <label for="wan-down-after" class="form-label">Alert after</label>
+                            <input type="number" class="form-control" id="wan-down-after" required min="1" max="20" title="consecutive failed checks">
+                        </div>
+                        <div class="col-md-3">
+                            <label for="wan-gateway-ip" class="form-label">Gateway (blank = detect)</label>
+                            <input type="text" class="form-control" id="wan-gateway-ip" placeholder="auto">
+                        </div>
+                    </div>
+
+                    <h3 class="h6 mt-4">Automatic monitoring</h3>
+
+                    <div class="row">
+                        <div class="col-md-6">
+                            <div class="form-group">
+                                <label for="ping-interval" class="form-label">
+                                    <i class="bi bi-broadcast me-2"></i>Ping Interval (seconds)
+                                </label>
+                                <div class="input-group">
+                                    <input type="number" class="form-control" id="ping-interval" required min="30" max="3600">
+                                    <div class="btn-group">
+                                        <button type="button" class="btn btn-sm" onclick="setPingInterval(300)">5m</button>
+                                        <button type="button" class="btn btn-sm" onclick="setPingInterval(600)">10m</button>
+                                        <button type="button" class="btn btn-sm" onclick="setPingInterval(1800)">30m</button>
+                                    </div>
                                 </div>
+                                <div class="form-text">How often to ping all monitored devices (30-3600 seconds)</div>
                             </div>
-                            <div class="form-text">How often to scan for new devices (300 seconds to 7 days)</div>
+                        </div>
+
+                        <div class="col-md-6">
+                            <div class="form-group">
+                                <label for="scan-interval" class="form-label">
+                                    <i class="bi bi-search me-2"></i>Scan Interval (seconds)
+                                </label>
+                                <div class="input-group">
+                                    <input type="number" class="form-control" id="scan-interval" required min="300" max="604800">
+                                    <div class="btn-group">
+                                        <button type="button" class="btn btn-sm" onclick="setScanInterval(3600)">1h</button>
+                                        <button type="button" class="btn btn-sm" onclick="setScanInterval(21600)">6h</button>
+                                        <button type="button" class="btn btn-sm" onclick="setScanInterval(86400)">24h</button>
+                                    </div>
+                                </div>
+                                <div class="form-text">How often to scan for new devices (300 seconds to 7 days)</div>
+                            </div>
                         </div>
                     </div>
-                </div>
 
-                <div class="row g-3">
-                    <div class="col-md-6">
-                        <label for="data-retention-days" class="form-label"><i class="bi bi-clock-history me-2"></i>Keep monitoring history (days)</label>
-                        <input type="number" class="form-control" id="data-retention-days" min="1" max="365">
-                        <div class="form-text">Ping results older than this are deleted hourly (1-365).</div>
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label for="data-retention-days" class="form-label"><i class="bi bi-clock-history me-2"></i>Keep monitoring history (days)</label>
+                            <input type="number" class="form-control" id="data-retention-days" required min="1" max="365">
+                            <div class="form-text">Ping results older than this are deleted hourly (1-365).</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="stale-device-days" class="form-label"><i class="bi bi-archive me-2"></i>Archive devices unseen for (days)</label>
+                            <input type="number" class="form-control" id="stale-device-days" required min="1" max="3650">
+                            <div class="form-text">Archived devices stop being pinged and reappear when seen again.</div>
+                        </div>
                     </div>
-                    <div class="col-md-6">
-                        <label for="stale-device-days" class="form-label"><i class="bi bi-archive me-2"></i>Archive devices unseen for (days)</label>
-                        <input type="number" class="form-control" id="stale-device-days" min="1" max="3650">
-                        <div class="form-text">Archived devices stop being pinged and reappear when seen again.</div>
-                    </div>
-                </div>
+                </fieldset>
             </form>
-
+            <p id="network-status" class="settings-status mt-3" role="status">Loading saved settings…</p>
             <div class="settings-actions">
-                <button type="button" class="btn-modern" onclick="resetNetworkSettings()">
-                    <i class="bi bi-arrow-clockwise"></i> Reset
-                </button>
-                <button type="button" class="btn-modern btn-primary" onclick="saveNetworkSettings()">
-                    <i class="bi bi-save"></i> Save Changes
-                </button>
+                <button type="button" class="btn-modern" id="network-discard" onclick="discardSettings('network')" disabled>Discard changes</button>
+                <button type="submit" form="network-settings-form" class="btn-modern btn-primary" id="network-save" disabled>Save monitoring</button>
             </div>
         </div>
 
         <!-- Interface Settings -->
         <div class="settings-section" id="interface">
-            <h2 class="section-title">Interface Preferences</h2>
-
-            <div class="form-group">
-                <label class="form-label">
-                    <i class="bi bi-palette me-2"></i>Dashboard Title
-                </label>
-                <input type="text" class="form-control" id="dashboard-title" placeholder="Home Network Monitor">
-                <div class="form-text">Custom title for your dashboard</div>
-            </div>
-
+            <h2>Appearance</h2>
+            <form id="interface-settings-form">
+                <fieldset id="interface-fields" disabled>
+                    <label for="dashboard-title" class="form-label">Overview title</label>
+                    <input type="text" class="form-control" id="dashboard-title" placeholder="Home Network Monitor">
+                    <p class="form-text">Change the heading displayed on Overview.</p>
+                </fieldset>
+            </form>
+            <p class="form-text">Use the theme button in the header to switch between light and dark.</p>
+            <p id="interface-status" class="settings-status mt-3" role="status">Loading saved settings…</p>
             <div class="settings-actions">
-                <button type="button" class="btn-modern" onclick="resetInterfaceSettings()">
-                    <i class="bi bi-arrow-clockwise"></i> Reset
-                </button>
-                <button type="button" class="btn-modern btn-primary" onclick="saveInterfaceSettings()">
-                    <i class="bi bi-save"></i> Save Changes
-                </button>
+                <button type="button" class="btn-modern" id="interface-discard" onclick="discardSettings('interface')" disabled>Discard changes</button>
+                <button type="submit" form="interface-settings-form" class="btn-modern btn-primary" id="interface-save" disabled>Save appearance</button>
             </div>
         </div>
 
         <!-- Alerts Settings -->
         <div class="settings-section" id="alerts">
-            <h2 class="section-title">Alerts &amp; Notifications</h2>
+            <h2>Notifications</h2>
+            <form id="alerts-settings-form">
+                <fieldset id="alerts-fields" disabled>
 
-            <h3 class="h6 text-uppercase text-muted mt-3">Thresholds</h3>
-            <div class="row g-3">
-                <div class="col-md-6">
-                    <label for="device-down-threshold" class="form-label">Device down after (minutes)</label>
-                    <input type="number" class="form-control" id="device-down-threshold" min="1" max="1440">
-                    <div class="form-text">Regular devices; critical devices (router, servers) alert sooner.</div>
-                </div>
-                <div class="col-md-6">
-                    <label for="high-latency-threshold" class="form-label">High latency threshold (ms)</label>
-                    <input type="number" class="form-control" id="high-latency-threshold" min="100" max="10000">
-                </div>
-            </div>
+                    <h3 class="h6 text-uppercase text-muted mt-3">Thresholds</h3>
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label for="device-down-threshold" class="form-label">Device down after (minutes)</label>
+                            <input type="number" class="form-control" id="device-down-threshold" required min="1" max="1440">
+                            <div class="form-text">Regular devices; critical devices (router, servers) alert sooner.</div>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="high-latency-threshold" class="form-label">High latency threshold (ms)</label>
+                            <input type="number" class="form-control" id="high-latency-threshold" required min="100" max="10000">
+                        </div>
+                    </div>
 
-            <h3 class="h6 text-uppercase text-muted mt-4">What to notify</h3>
-            <div class="form-text mb-2">Every alert is recorded on the Alerts page. These switches decide which ones also reach push, email, webhook and Discord. Per-device "Alert when down" lives on each device page; phones, Apple devices and unidentified hosts are off by default.</div>
-            <div class="row g-2">
-                <div class="col-md-6 form-check form-switch ms-2">
-                    <input class="form-check-input" type="checkbox" id="notify-device-down">
-                    <label class="form-check-label" for="notify-device-down">Device down</label>
-                </div>
-                <div class="col-md-6 form-check form-switch ms-2">
-                    <input class="form-check-input" type="checkbox" id="notify-device-recovery">
-                    <label class="form-check-label" for="notify-device-recovery">Device back online</label>
-                </div>
-                <div class="col-md-6 form-check form-switch ms-2">
-                    <input class="form-check-input" type="checkbox" id="notify-new-device">
-                    <label class="form-check-label" for="notify-new-device">New device joined</label>
-                </div>
-                <div class="col-md-6 form-check form-switch ms-2">
-                    <input class="form-check-input" type="checkbox" id="notify-security">
-                    <label class="form-check-label" for="notify-security">Security (new or suspicious open port)</label>
-                </div>
-                <div class="col-md-6 form-check form-switch ms-2">
-                    <input class="form-check-input" type="checkbox" id="notify-scan-complete">
-                    <label class="form-check-label" for="notify-scan-complete">Scan complete summary</label>
-                </div>
-            </div>
-            <div class="row g-3 mt-1">
-                <div class="col-md-6">
-                    <label for="quiet-hours-start" class="form-label">Quiet hours start</label>
-                    <input type="number" class="form-control" id="quiet-hours-start" min="0" max="23" placeholder="e.g. 23">
-                </div>
-                <div class="col-md-6">
-                    <label for="quiet-hours-end" class="form-label">Quiet hours end</label>
-                    <input type="number" class="form-control" id="quiet-hours-end" min="0" max="23" placeholder="e.g. 7">
-                </div>
-            </div>
-            <div class="form-text">Local server time, hour 0-23; may wrap midnight. Leave both blank to disable. Critical alerts (router, servers, internet down) still notify during quiet hours.</div>
+                    <h3 class="h6 text-uppercase text-muted mt-4">What to notify</h3>
+                    <div class="form-text mb-2">Every alert is recorded on the Alerts page. These switches decide which ones also reach push, email, webhook and Discord. Per-device "Alert when down" lives on each device page; phones, Apple devices and unidentified hosts are off by default.</div>
+                    <div class="row g-2">
+                        <div class="col-md-6 form-check form-switch ms-2">
+                            <input class="form-check-input" type="checkbox" id="notify-device-down">
+                            <label class="form-check-label" for="notify-device-down">Device down</label>
+                        </div>
+                        <div class="col-md-6 form-check form-switch ms-2">
+                            <input class="form-check-input" type="checkbox" id="notify-device-recovery">
+                            <label class="form-check-label" for="notify-device-recovery">Device back online</label>
+                        </div>
+                        <div class="col-md-6 form-check form-switch ms-2">
+                            <input class="form-check-input" type="checkbox" id="notify-new-device">
+                            <label class="form-check-label" for="notify-new-device">New device joined</label>
+                        </div>
+                        <div class="col-md-6 form-check form-switch ms-2">
+                            <input class="form-check-input" type="checkbox" id="notify-security">
+                            <label class="form-check-label" for="notify-security">Security (new or suspicious open port)</label>
+                        </div>
+                        <div class="col-md-6 form-check form-switch ms-2">
+                            <input class="form-check-input" type="checkbox" id="notify-scan-complete">
+                            <label class="form-check-label" for="notify-scan-complete">Scan complete summary</label>
+                        </div>
+                    </div>
+                    <div class="row g-3 mt-1">
+                        <div class="col-md-6">
+                            <label for="quiet-hours-start" class="form-label">Quiet hours start</label>
+                            <input type="number" class="form-control" id="quiet-hours-start" min="0" max="23" placeholder="e.g. 23">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="quiet-hours-end" class="form-label">Quiet hours end</label>
+                            <input type="number" class="form-control" id="quiet-hours-end" min="0" max="23" placeholder="e.g. 7">
+                        </div>
+                    </div>
+                    <div class="form-text">Local server time, hour 0-23; may wrap midnight. Leave both blank to disable. Critical alerts (router, servers, internet down) still notify during quiet hours.</div>
 
-            <h3 class="h6 text-uppercase text-muted mt-4">Push (ntfy)</h3>
-            <div class="form-check form-switch mb-2">
-                <input class="form-check-input" type="checkbox" id="push-enabled">
-                <label class="form-check-label" for="push-enabled">Send push notifications</label>
-            </div>
-            <div class="row g-3">
-                <div class="col-md-6">
-                    <label for="ntfy-server" class="form-label">ntfy server</label>
-                    <input type="url" class="form-control" id="ntfy-server" placeholder="https://ntfy.sh">
-                </div>
-                <div class="col-md-6">
-                    <label for="ntfy-topic" class="form-label">Topic</label>
-                    <input type="text" class="form-control" id="ntfy-topic" placeholder="my-homenetmon-alerts">
-                </div>
-            </div>
-            <button type="button" class="btn-modern btn-sm mt-2" onclick="testChannel('push')"><i class="bi bi-send"></i> Send test push</button>
+                    <h3 class="h6 text-uppercase text-muted mt-4">Push (ntfy)</h3>
+                    <div class="form-check form-switch mb-2">
+                        <input class="form-check-input" type="checkbox" id="push-enabled">
+                        <label class="form-check-label" for="push-enabled">Send push notifications</label>
+                    </div>
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label for="ntfy-server" class="form-label">ntfy server</label>
+                            <input type="url" class="form-control" id="ntfy-server" placeholder="https://ntfy.sh">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="ntfy-topic" class="form-label">Topic</label>
+                            <input type="text" class="form-control" id="ntfy-topic" placeholder="my-homenetmon-alerts">
+                        </div>
+                    </div>
+                    <p class="form-text mb-2">Uses the server and topic from the last save.</p>
+                    <button type="button" class="btn-modern btn-sm" id="test-push" onclick="testChannel('push')">Test saved push settings</button>
+                    <p class="channel-test-result small mt-2" id="push-test-result" role="status"></p>
 
-            <h3 class="h6 text-uppercase text-muted mt-4">Email</h3>
-            <div class="form-check form-switch mb-2">
-                <input class="form-check-input" type="checkbox" id="email-enabled">
-                <label class="form-check-label" for="email-enabled">Send email alerts</label>
-            </div>
-            <div class="row g-3">
-                <div class="col-md-6">
-                    <label for="email-from" class="form-label">From address</label>
-                    <input type="email" class="form-control" id="email-from" placeholder="homenetmon@example.com">
-                </div>
-                <div class="col-md-6">
-                    <label for="email-to" class="form-label">To addresses (comma separated)</label>
-                    <input type="text" class="form-control" id="email-to" placeholder="you@example.com, other@example.com">
-                </div>
-            </div>
-            <div class="row g-3 mt-1">
-                <div class="col-md-4">
-                    <label for="smtp-server" class="form-label">SMTP server</label>
-                    <input type="text" class="form-control" id="smtp-server" placeholder="smtp.gmail.com" autocomplete="off">
-                </div>
-                <div class="col-md-2">
-                    <label for="smtp-port" class="form-label">Port</label>
-                    <input type="number" class="form-control" id="smtp-port" min="1" max="65535" placeholder="587">
-                </div>
-                <div class="col-md-3">
-                    <label for="smtp-username" class="form-label">Username</label>
-                    <input type="text" class="form-control" id="smtp-username" autocomplete="off">
-                </div>
-                <div class="col-md-3">
-                    <label for="smtp-password" class="form-label">Password</label>
-                    <input type="password" class="form-control" id="smtp-password" autocomplete="new-password" placeholder="">
-                </div>
-            </div>
-            <div class="form-check form-switch mt-2">
-                <input class="form-check-input" type="checkbox" id="smtp-use-tls">
-                <label class="form-check-label" for="smtp-use-tls">Use STARTTLS</label>
-            </div>
-            <div class="form-text">Saved settings win over SMTP_* in .env. Leave the password blank to keep the stored one.</div>
-            <button type="button" class="btn-modern btn-sm mt-2" onclick="testChannel('email')"><i class="bi bi-send"></i> Send test email</button>
+                    <h3 class="h6 text-uppercase text-muted mt-4">Email</h3>
+                    <div class="form-check form-switch mb-2">
+                        <input class="form-check-input" type="checkbox" id="email-enabled">
+                        <label class="form-check-label" for="email-enabled">Send email alerts</label>
+                    </div>
+                    <div class="row g-3">
+                        <div class="col-md-6">
+                            <label for="email-from" class="form-label">From address</label>
+                            <input type="email" class="form-control" id="email-from" placeholder="homenetmon@example.com">
+                        </div>
+                        <div class="col-md-6">
+                            <label for="email-to" class="form-label">To addresses (comma separated)</label>
+                            <input type="text" class="form-control" id="email-to" placeholder="you@example.com, other@example.com">
+                        </div>
+                    </div>
+                    <div class="row g-3 mt-1">
+                        <div class="col-md-4">
+                            <label for="smtp-server" class="form-label">SMTP server</label>
+                            <input type="text" class="form-control" id="smtp-server" placeholder="smtp.gmail.com" autocomplete="off">
+                        </div>
+                        <div class="col-md-2">
+                            <label for="smtp-port" class="form-label">Port</label>
+                            <input type="number" class="form-control" id="smtp-port" min="1" max="65535" placeholder="587">
+                        </div>
+                        <div class="col-md-3">
+                            <label for="smtp-username" class="form-label">Username</label>
+                            <input type="text" class="form-control" id="smtp-username" autocomplete="off">
+                        </div>
+                        <div class="col-md-3">
+                            <label for="smtp-password" class="form-label">Password</label>
+                            <input type="password" class="form-control" id="smtp-password" autocomplete="new-password" placeholder="">
+                        </div>
+                    </div>
+                    <div class="form-check form-switch mt-2">
+                        <input class="form-check-input" type="checkbox" id="smtp-use-tls">
+                        <label class="form-check-label" for="smtp-use-tls">Use STARTTLS</label>
+                    </div>
+                    <div class="form-text">Saved settings win over SMTP_* in .env. Leave the password blank to keep the stored one.</div>
+                    <p class="form-text mb-2">Uses the SMTP settings and recipients from the last save.</p>
+                    <button type="button" class="btn-modern btn-sm" id="test-email" onclick="testChannel('email')">Test saved email settings</button>
+                    <p class="channel-test-result small mt-2" id="email-test-result" role="status"></p>
 
-            <h3 class="h6 text-uppercase text-muted mt-4">Webhook</h3>
-            <div class="form-check form-switch mb-2">
-                <input class="form-check-input" type="checkbox" id="webhook-enabled">
-                <label class="form-check-label" for="webhook-enabled">POST alerts to a webhook</label>
-            </div>
-            <label for="webhook-url" class="form-label">Webhook URL</label>
-            <input type="url" class="form-control" id="webhook-url" placeholder="https://hooks.example/...">
-            <button type="button" class="btn-modern btn-sm mt-2" onclick="testChannel('webhook')"><i class="bi bi-send"></i> Send test webhook</button>
+                    <h3 class="h6 text-uppercase text-muted mt-4">Webhook</h3>
+                    <div class="form-check form-switch mb-2">
+                        <input class="form-check-input" type="checkbox" id="webhook-enabled">
+                        <label class="form-check-label" for="webhook-enabled">POST alerts to a webhook</label>
+                    </div>
+                    <label for="webhook-url" class="form-label">Webhook URL</label>
+                    <input type="url" class="form-control" id="webhook-url" placeholder="https://hooks.example/...">
+                    <p class="form-text mb-2">Sends to the URL in this form without saving it.</p>
+                    <button type="button" class="btn-modern btn-sm" id="test-webhook" onclick="testChannel('webhook')">Test entered webhook URL</button>
+                    <p class="channel-test-result small mt-2" id="webhook-test-result" role="status"></p>
 
-            <h3 class="h6 text-uppercase text-muted mt-4">Discord</h3>
-            <div class="form-check form-switch mb-2">
-                <input class="form-check-input" type="checkbox" id="discord-enabled">
-                <label class="form-check-label" for="discord-enabled">Post alerts to a Discord channel</label>
-            </div>
-            <label for="discord-webhook-url" class="form-label">Discord webhook URL</label>
-            <input type="url" class="form-control" id="discord-webhook-url" placeholder="https://discord.com/api/webhooks/...">
-            <button type="button" class="btn-modern btn-sm mt-2" onclick="testChannel('discord')"><i class="bi bi-send"></i> Send test Discord message</button>
+                    <h3 class="h6 text-uppercase text-muted mt-4">Discord</h3>
+                    <div class="form-check form-switch mb-2">
+                        <input class="form-check-input" type="checkbox" id="discord-enabled">
+                        <label class="form-check-label" for="discord-enabled">Post alerts to a Discord channel</label>
+                    </div>
+                    <label for="discord-webhook-url" class="form-label">Discord webhook URL</label>
+                    <input type="url" class="form-control" id="discord-webhook-url" placeholder="https://discord.com/api/webhooks/...">
+                    <p class="form-text mb-2">Sends to the URL in this form without saving it.</p>
+                    <button type="button" class="btn-modern btn-sm" id="test-discord" onclick="testChannel('discord')">Test entered Discord URL</button>
+                    <p class="channel-test-result small mt-2" id="discord-test-result" role="status"></p>
 
-            <div class="d-flex justify-content-end gap-2 mt-4">
-                <button type="button" class="btn-modern btn-primary" onclick="saveAlertSettings()">
-                    <i class="bi bi-save"></i> Save alerts &amp; notifications
-                </button>
+                </fieldset>
+            </form>
+            <p id="alerts-status" class="settings-status mt-3" role="status">Loading saved settings…</p>
+            <div class="settings-actions">
+                <button type="button" class="btn-modern" id="alerts-discard" onclick="discardSettings('alerts')" disabled>Discard changes</button>
+                <button type="submit" form="alerts-settings-form" class="btn-modern btn-primary" id="alerts-save" disabled>Save notifications</button>
             </div>
         </div>
 
         <div class="settings-section" id="system">
-            <h2 class="section-title">System Information</h2>
+            <h2>Maintenance</h2>
+            <p><a href="{{ url_for('about') }}">View System health and HomeNetMon v{{ app_version }}</a></p>
 
-            <div class="info-card alert-info">
-                <h6><i class="bi bi-info-circle me-2"></i>System Status</h6>
-                <p>HomeNetMon is running and monitoring your network.</p>
-                <div class="status-indicator status-connected">
-                    <i class="bi bi-check-circle"></i>
-                    Service Running
+            <section id="history" aria-labelledby="history-title">
+                <h3 id="history-title" class="h5">Configuration history</h3>
+                <div class="table-responsive">
+                    <table class="table table-sm align-middle" aria-label="Configuration change history">
+                        <thead><tr><th scope="col">When</th><th scope="col">Setting</th><th scope="col">From</th><th scope="col">To</th><th scope="col">By</th><th scope="col">Action</th></tr></thead>
+                        <tbody id="config-history-rows"><tr><td colspan="6" class="text-muted">Loading saved changes…</td></tr></tbody>
+                    </table>
                 </div>
-            </div>
+                <button type="button" class="btn-modern btn-sm" onclick="loadConfigHistory()">Refresh history</button>
+                <p class="settings-status mt-2" id="history-status" role="status"></p>
+            </section>
 
-            <div class="form-group">
-                <label class="form-label">Version Information</label>
-                <div class="row g-3">
-                    <div class="col-md-6">
-                        <div class="info-card">
-                            <h6>Application Version</h6>
-                            <p class="mb-0">HomeNetMon v{{ app_version }}</p>
-                        </div>
-                    </div>
-                    <div class="col-md-6">
-                        <div class="info-card">
-                            <h6>Python Version</h6>
-                            <p class="mb-0" id="python-version">Loading...</p>
-                        </div>
-                    </div>
+            <section class="settings-danger" aria-labelledby="maintenance-actions">
+                <h3 id="maintenance-actions" class="h5">Service and data</h3>
+                <p class="form-text">Restarting interrupts monitoring briefly. Clearing ping history permanently removes ping results and resets last-seen times for monitored devices.</p>
+                <div class="d-flex flex-wrap gap-2">
+                    <button type="button" class="btn-modern btn-warning" onclick="restartService(this)">Restart service</button>
+                    <button type="button" class="btn-modern btn-danger" onclick="clearPingHistory(this)">Clear ping history</button>
                 </div>
-            </div>
-
-            <div class="settings-actions">
-                <button type="button" class="btn-modern btn-warning" onclick="restartService()">
-                    <i class="bi bi-arrow-clockwise"></i> Restart Service
-                </button>
-                <button type="button" class="btn-modern btn-danger" onclick="clearAllData()">
-                    <i class="bi bi-trash"></i> Clear All Data
-                </button>
-            </div>
-        </div>
-
-        <!-- About Settings -->
-        <div class="settings-section" id="history">
-            <h2 class="section-title">Configuration History</h2>
-            <p class="text-muted">Every runtime setting change is recorded. Roll a key back to its previous value with one click.</p>
-            <div class="table-responsive">
-                <table class="table table-sm align-middle" aria-label="Configuration change history">
-                    <thead><tr><th>When</th><th>Key</th><th>From</th><th>To</th><th>By</th><th></th></tr></thead>
-                    <tbody id="config-history-rows"><tr><td colspan="6" class="text-muted">Loading...</td></tr></tbody>
-                </table>
-            </div>
-            <button type="button" class="btn-modern btn-sm" onclick="loadConfigHistory()"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
-        </div>
-
-        <div class="settings-section" id="about">
-            <h2 class="section-title">About HomeNetMon</h2>
-
-            <div class="info-card alert-success">
-                <h6><i class="bi bi-house me-2"></i>Welcome to HomeNetMon</h6>
-                <p>A comprehensive home network monitoring solution designed to keep track of all devices on your network.</p>
-            </div>
-
-            <div class="form-group">
-                <label class="form-label">Features</label>
-                <ul class="settings-feature-list">
-                    <li>Real-time device monitoring and status tracking</li>
-                    <li>Automatic network discovery and scanning</li>
-                    <li>Configurable alerts and notifications</li>
-                    <li>Historical data tracking and analytics</li>
-                    <li>Beautiful and responsive web interface</li>
-                    <li>Progressive Web App (PWA) support</li>
-                </ul>
-            </div>
-
-            <div class="settings-actions">
-                <a href="https://github.com/ShaKy8/HomeNetMon" class="btn-modern" target="_blank">
-                    <i class="bi bi-github"></i> View on GitHub
-                </a>
-                <button type="button" class="btn-modern btn-primary" onclick="checkForUpdates()">
-                    <i class="bi bi-download"></i> Check for Updates
-                </button>
-            </div>
+                <p class="settings-status mt-2" id="maintenance-status" role="status"></p>
+            </section>
         </div>
     </div>
 </div>
@@ -795,257 +390,359 @@
 
 {% block extra_js %}
 <script>
-// Settings page: every save goes to a real endpoint and reports the result.
-//   network   -> PUT /api/config/network
-//   interface -> PUT /api/config/<key>
-//   alerts    -> PUT /api/config/alerts
-//   system    -> POST /api/config/restart-system, POST /api/config/reset-monitoring-data
+const settingsFields = {
+    network: {
+        'network-range': 'network_range',
+        'ping-interval': 'ping_interval',
+        'scan-interval': 'scan_interval',
+        'wan-check-target': 'wan_check_target',
+        'wan-check-interval': 'wan_check_interval',
+        'wan-down-after': 'wan_down_after_checks',
+        'wan-gateway-ip': 'wan_gateway_ip',
+        'data-retention-days': 'data_retention_days',
+        'stale-device-days': 'stale_device_days',
+    },
+    interface: {'dashboard-title': 'dashboard_title'},
+    alerts: {
+        'device-down-threshold': 'device_down_threshold',
+        'high-latency-threshold': 'high_latency_threshold',
+        'push-enabled': 'push_enabled',
+        'ntfy-server': 'ntfy_server',
+        'ntfy-topic': 'ntfy_topic',
+        'email-enabled': 'email_enabled',
+        'email-from': 'email_from',
+        'email-to': 'email_to',
+        'smtp-server': 'smtp_server',
+        'smtp-port': 'smtp_port',
+        'smtp-username': 'smtp_username',
+        'smtp-password': 'smtp_password',
+        'smtp-use-tls': 'smtp_use_tls',
+        'webhook-enabled': 'webhook_enabled',
+        'webhook-url': 'webhook_url',
+        'discord-enabled': 'discord_enabled',
+        'discord-webhook-url': 'discord_webhook_url',
+        'notify-device-down': 'notify_device_down',
+        'notify-device-recovery': 'notify_device_recovery',
+        'notify-new-device': 'notify_new_device',
+        'notify-security': 'notify_security',
+        'notify-scan-complete': 'notify_scan_complete',
+        'quiet-hours-start': 'notify_quiet_hours_start',
+        'quiet-hours-end': 'notify_quiet_hours_end',
+    },
+};
+const savedSettings = {};
+let historyLoaded = false;
+
 document.addEventListener('DOMContentLoaded', () => {
-    const form = document.getElementById('network-settings-form');
-    if (form) form.addEventListener('submit', (e) => { e.preventDefault(); saveNetworkSettings(); });
-});
-document.addEventListener('DOMContentLoaded', function() {
-    loadCurrentSettings();
+    for (const section of Object.keys(settingsFields)) {
+        const form = document.getElementById(section + '-settings-form');
+        form.addEventListener('input', () => {
+            clearFieldError(section);
+            showSettingsState(section);
+        });
+        form.addEventListener('submit', event => {
+            event.preventDefault();
+            saveSettings(section);
+        });
+    }
     setupSettingsNavigation();
-    loadSystemInfo();
-    loadConfigHistory();
+    loadCurrentSettings();
+});
+
+window.addEventListener('beforeunload', event => {
+    if (!Object.keys(settingsFields).some(hasDraft)) return;
+    event.preventDefault();
+    event.returnValue = '';
 });
 
 function setupSettingsNavigation() {
-    const navItems = document.querySelectorAll('.settings-nav-item');
-    const sections = document.querySelectorAll('.settings-section');
-    function activate(name) {
-        if (!document.getElementById(name)) return;
-        navItems.forEach(nav => nav.classList.toggle('active', nav.getAttribute('data-section') === name));
-        sections.forEach(section => section.classList.toggle('active', section.id === name));
+    function activateSection() {
+        const hash = window.location.hash.slice(1);
+        const name = ['network', 'alerts', 'interface', 'system'].includes(hash) ? hash :
+            ['history', 'about'].includes(hash) ? 'system' : 'network';
+        document.querySelectorAll('.settings-nav-item').forEach(nav => {
+            if (nav.dataset.section === name) nav.setAttribute('aria-current', 'location');
+            else nav.removeAttribute('aria-current');
+        });
+        document.querySelectorAll('.settings-section').forEach(section => section.classList.toggle('active', section.id === name));
+        if (name === 'system' && !historyLoaded) loadConfigHistory();
     }
-    navItems.forEach(item => item.addEventListener('click', function(e) {
-        e.preventDefault();
-        activate(this.getAttribute('data-section'));
-        window.location.hash = this.getAttribute('data-section');
-    }));
-    const hash = window.location.hash.substring(1);
-    if (hash) activate(hash);
+    window.addEventListener('hashchange', activateSection);
+    activateSection();
 }
 
 function val(id) { return document.getElementById(id); }
-function setValue(id, value) { const el = val(id); if (el && value !== undefined && value !== null) el.value = value; }
-function setChecked(id, value) { const el = val(id); if (el) el.checked = !!value; }
 
-async function loadCurrentSettings() {
-    try {
-        const cfg = await apiRequest('/api/config');
-        const db = cfg.database_config || {};
-        const rt = cfg.runtime_config || {};
-        const get = (key, fallback) => (db[key] && db[key].value !== undefined) ? db[key].value : fallback;
-        setValue('network-range', get('network_range', rt.network_range));
-        setValue('ping-interval', get('ping_interval', rt.ping_interval));
-        setValue('wan-check-target', get('wan_check_target', '1.1.1.1'));
-        setValue('wan-check-interval', get('wan_check_interval', '60'));
-        setValue('wan-down-after', get('wan_down_after_checks', '3'));
-        setValue('wan-gateway-ip', get('wan_gateway_ip', ''));
-        setValue('scan-interval', get('scan_interval', rt.scan_interval));
-        setValue('data-retention-days', get('data_retention_days', rt.data_retention_days));
-        setValue('stale-device-days', get('stale_device_days', rt.stale_device_days));
-        setValue('dashboard-title', get('dashboard_title', 'Home Network Monitor'));
-    } catch (error) {
-        showError(`Could not load settings: ${error.message}`);
-    }
-    try {
-        const a = await apiRequest('/api/config/alerts');
-        setValue('device-down-threshold', a.device_down_threshold);
-        setValue('high-latency-threshold', a.high_latency_threshold);
-        setChecked('push-enabled', a.push_enabled);
-        setValue('ntfy-server', a.ntfy_server);
-        setValue('ntfy-topic', a.ntfy_topic);
-        setChecked('email-enabled', a.email_enabled);
-        setValue('email-from', a.email_from);
-        setValue('email-to', a.email_to);
-        setChecked('webhook-enabled', a.webhook_enabled);
-        setValue('webhook-url', a.webhook_url);
-        setChecked('discord-enabled', a.discord_enabled);
-        setValue('discord-webhook-url', a.discord_webhook_url);
-        setChecked('notify-device-down', a.notify_device_down);
-        setChecked('notify-device-recovery', a.notify_device_recovery);
-        setChecked('notify-new-device', a.notify_new_device);
-        setChecked('notify-security', a.notify_security);
-        setChecked('notify-scan-complete', a.notify_scan_complete);
-        setValue('quiet-hours-start', a.notify_quiet_hours_start);
-        setValue('quiet-hours-end', a.notify_quiet_hours_end);
-        setValue('smtp-server', a.smtp_server);
-        setValue('smtp-port', a.smtp_port);
-        setValue('smtp-username', a.smtp_username);
-        setChecked('smtp-use-tls', a.smtp_use_tls);
-        val('smtp-password').placeholder = a.smtp_password_set ? '(stored)' : '';
-    } catch (error) {
-        showError(`Could not load alert settings: ${error.message}`);
-    }
+function readField(id) {
+    const field = val(id);
+    return field.type === 'checkbox' ? field.checked : field.value;
 }
 
-async function loadSystemInfo() {
-    try {
-        const info = await apiRequest('/api/system/info');
-        const py = info.python_version || (info.system && info.system.python_version);
-        if (py && val('python-version')) val('python-version').textContent = py;
-    } catch (error) {
-        if (val('python-version')) val('python-version').textContent = 'Unknown';
+function writeField(id, value) {
+    const field = val(id);
+    if (field.type === 'checkbox') field.checked = value === true || value === 'true';
+    else field.value = value ?? '';
+}
+
+function feedback(id, message, state = '') {
+    const element = val(id);
+    element.textContent = message;
+    element.dataset.state = state;
+}
+
+function hasDraft(section) {
+    const saved = savedSettings[section];
+    return !!saved && Object.keys(settingsFields[section]).some(id => readField(id) !== saved[id]);
+}
+
+function showSettingsState(section, message, state) {
+    const disabled = val(section + '-fields').disabled || !hasDraft(section);
+    val(section + '-save').disabled = disabled;
+    val(section + '-discard').disabled = disabled;
+    feedback(section + '-status', message ?? (disabled ? 'Saved' : 'Unsaved changes'), state ?? (disabled ? 'saved' : 'dirty'));
+}
+
+function clearFieldError(section) {
+    const message = val(section + '-field-error');
+    if (!message) return;
+    val(message.dataset.field).removeAttribute('aria-invalid');
+    val(message.dataset.field).removeAttribute('aria-errormessage');
+    message.remove();
+}
+
+function showFieldError(section, id, message) {
+    const field = val(id);
+    const error = document.createElement('span');
+    error.id = section + '-field-error';
+    error.dataset.field = id;
+    error.className = 'settings-field-error d-block small mt-1';
+    error.textContent = message;
+    (field.closest('.input-group') || field).after(error);
+    field.setAttribute('aria-invalid', 'true');
+    field.setAttribute('aria-errormessage', error.id);
+    field.focus();
+}
+
+function loadSection(section, values) {
+    savedSettings[section] = {};
+    for (const [id, key] of Object.entries(settingsFields[section])) {
+        writeField(id, values[key]);
+        savedSettings[section][id] = readField(id);
     }
+    val(section + '-fields').disabled = false;
+    clearFieldError(section);
+    showSettingsState(section);
 }
 
-// Network
-function setNetworkRange(range) { setValue('network-range', range); }
-function setPingInterval(interval) { setValue('ping-interval', interval); }
-function setScanInterval(interval) { setValue('scan-interval', interval); }
-
-async function saveNetworkSettings() {
-    try {
-        const result = await apiRequest('/api/config/network', { method: 'PUT', body: {
-            network_range: val('network-range').value.trim(),
-            ping_interval: parseInt(val('ping-interval').value, 10),
-            scan_interval: parseInt(val('scan-interval').value, 10),
-            wan_check_target: val('wan-check-target').value.trim() || '1.1.1.1',
-            wan_check_interval: parseInt(val('wan-check-interval').value, 10) || 60,
-            wan_down_after_checks: parseInt(val('wan-down-after').value, 10) || 3,
-            wan_gateway_ip: val('wan-gateway-ip').value.trim(),
-            data_retention_days: parseInt(val('data-retention-days').value, 10) || undefined,
-            stale_device_days: parseInt(val('stale-device-days').value, 10) || undefined
-        }});
-        showSuccess(result.message || 'Network settings saved');
-    } catch (error) {
-        showError(`Network settings not saved: ${error.message}`);
-    }
-}
-function resetNetworkSettings() {
-    // "Reset" discards unsaved edits: reload what is saved
-    loadCurrentSettings();
-}
-
-// Interface
-async function saveInterfaceSettings() {
-    const updates = {
-        dashboard_title: val('dashboard-title').value.trim() || 'Home Network Monitor'
-    };
-    try {
-        for (const [key, value] of Object.entries(updates)) {
-            await apiRequest(`/api/config/${key}`, { method: 'PUT', body: { value } });
+function loadCurrentSettings() {
+    apiRequest('/api/config').then(cfg => {
+        const values = {...(cfg.runtime_config || {}), wan_check_target: '1.1.1.1', wan_check_interval: '60',
+            wan_down_after_checks: '3', dashboard_title: 'Home Network Monitor'};
+        for (const [key, setting] of Object.entries(cfg.database_config || {})) values[key] = setting.value;
+        loadSection('network', values);
+        loadSection('interface', values);
+    }).catch(error => {
+        for (const section of ['network', 'interface']) {
+            showSettingsState(section, 'Could not load saved settings. Reload this page to retry. ' + error.message, 'error');
         }
-        showSuccess('Interface settings saved');
-    } catch (error) {
-        showError(`Interface settings not saved: ${error.message}`);
-    }
-}
-function resetInterfaceSettings() {
-    setValue('dashboard-title', 'Home Network Monitor');
+    });
+
+    apiRequest('/api/config/alerts').then(values => {
+        val('smtp-password').placeholder = values.smtp_password_set ? 'Password is saved' : '';
+        loadSection('alerts', values);
+    }).catch(error => {
+        showSettingsState('alerts', 'Could not load saved settings. Reload this page to retry. ' + error.message, 'error');
+    });
 }
 
-// Alerts & notifications
-async function saveAlertSettings() {
-    try {
-        const result = await apiRequest('/api/config/alerts', { method: 'PUT', body: {
-            device_down_threshold: parseInt(val('device-down-threshold').value, 10),
-            high_latency_threshold: parseInt(val('high-latency-threshold').value, 10),
-            push_enabled: val('push-enabled').checked,
-            ntfy_server: val('ntfy-server').value.trim(),
-            ntfy_topic: val('ntfy-topic').value.trim(),
-            email_enabled: val('email-enabled').checked,
-            email_from: val('email-from').value.trim(),
-            email_to: val('email-to').value.trim(),
-            webhook_enabled: val('webhook-enabled').checked,
-            webhook_url: val('webhook-url').value.trim(),
-            discord_enabled: val('discord-enabled').checked,
-            discord_webhook_url: val('discord-webhook-url').value.trim(),
-            notify_device_down: val('notify-device-down').checked,
-            notify_device_recovery: val('notify-device-recovery').checked,
-            notify_new_device: val('notify-new-device').checked,
-            notify_security: val('notify-security').checked,
-            notify_scan_complete: val('notify-scan-complete').checked,
-            notify_quiet_hours_start: val('quiet-hours-start').value.trim(),
-            notify_quiet_hours_end: val('quiet-hours-end').value.trim(),
-            smtp_server: val('smtp-server').value.trim(),
-            smtp_port: parseInt(val('smtp-port').value, 10) || 587,
-            smtp_username: val('smtp-username').value.trim(),
-            smtp_password: val('smtp-password').value,
-            smtp_use_tls: val('smtp-use-tls').checked
-        }});
-        val('smtp-password').value = '';
-        showSuccess(result.message || 'Alert settings saved');
-    } catch (error) {
-        showError(`Alert settings not saved: ${error.message}`);
+function discardSettings(section) {
+    for (const [id, value] of Object.entries(savedSettings[section])) writeField(id, value);
+    clearFieldError(section);
+    showSettingsState(section, 'Saved values restored.', 'saved');
+}
+
+function setPreset(id, value) {
+    writeField(id, value);
+    val(id).dispatchEvent(new Event('input', {bubbles: true}));
+}
+
+function setNetworkRange(range) { setPreset('network-range', range); }
+function setPingInterval(interval) { setPreset('ping-interval', interval); }
+function setScanInterval(interval) { setPreset('scan-interval', interval); }
+
+function markApplied(section, keys, body) {
+    for (const [id, key] of Object.entries(settingsFields[section])) {
+        if (!keys.includes(key) || !Object.hasOwn(body, key)) continue;
+        if (key === 'smtp_password') {
+            if (body[key]) val(id).placeholder = 'Password is saved';
+            writeField(id, '');
+        } else {
+            writeField(id, body[key]);
+        }
+        savedSettings[section][id] = readField(id);
     }
+}
+
+async function saveSettings(section) {
+    if (!hasDraft(section) || val(section + '-fields').disabled) return;
+    clearFieldError(section);
+    if (section === 'alerts' && ((readField('quiet-hours-start') === '') !== (readField('quiet-hours-end') === ''))) {
+        const missing = readField('quiet-hours-start') === '' ? 'quiet-hours-start' : 'quiet-hours-end';
+        showFieldError(section, missing, 'Enter both quiet hours or leave both blank.');
+        return;
+    }
+    const body = {};
+    for (const [id, key] of Object.entries(settingsFields[section])) {
+        const value = readField(id);
+        if (value !== savedSettings[section][id]) body[key] = typeof value === 'string' ? value.trim() : value;
+    }
+    if (section === 'interface' && !body.dashboard_title) body.dashboard_title = 'Home Network Monitor';
+    if ('smtp_port' in body && !body.smtp_port) body.smtp_port = '587';
+    if ('smtp_password' in body && !body.smtp_password) {
+        writeField('smtp-password', '');
+        delete body.smtp_password;
+    }
+    if (!Object.keys(body).length) {
+        showSettingsState(section);
+        return;
+    }
+    if (section === 'network' && ('ping_interval' in body || 'scan_interval' in body) &&
+        Number(readField('scan-interval')) < 2 * Number(readField('ping-interval'))) {
+        showFieldError(section, 'scan-interval', 'Scan interval must be at least twice the ping interval.');
+        return;
+    }
+
+    const fields = val(section + '-fields');
+    fields.disabled = true;
+    showSettingsState(section, 'Saving…', '');
+    let saveError;
+    try {
+        const endpoint = {network: '/api/config/network', alerts: '/api/config/alerts',
+            interface: '/api/config/dashboard_title'}[section];
+        const payload = section === 'interface' ? {value: body.dashboard_title} : body;
+        const result = await apiRequest(endpoint, {method: 'PUT', body: payload});
+        markApplied(section, result.updated_fields || Object.keys(body), body);
+        historyLoaded = false;
+    } catch (error) {
+        saveError = error;
+        markApplied(section, error.data?.updated_fields || [], body);
+        historyLoaded = false;
+    } finally {
+        fields.disabled = false;
+    }
+    if (!saveError) {
+        showSettingsState(section, 'Changes saved.', 'saved');
+        return;
+    }
+    const updated = saveError.data?.updated_fields;
+    const message = updated?.length ? 'Some changes were saved. ' : updated ? '' : 'Save could not be confirmed. ';
+    showSettingsState(section, message + saveError.message, 'error');
+    const entry = Object.entries(settingsFields[section]).find(([, key]) => key === saveError.data?.field);
+    if (entry) showFieldError(section, entry[0], saveError.message);
 }
 
 async function testChannel(channel) {
-    const bodies = {
-        push: {},
-        email: {},
-        webhook: { webhook_url: val('webhook-url').value.trim() },
-        discord: { discord_webhook_url: val('discord-webhook-url').value.trim() }
-    };
-    try {
-        const result = await apiRequest(`/api/config/test/${channel}`, { method: 'POST', body: bodies[channel] || {} });
-        showSuccess(result.message || `Test ${channel} sent`);
-    } catch (error) {
-        showError(`Test ${channel} failed: ${error.message}`);
-    }
-}
-
-// System
-async function restartService() {
-    if (!confirm('Restart the HomeNetMon service?')) return;
-    try {
-        const result = await apiRequest('/api/config/restart-system', { method: 'POST', body: {} });
-        if (result.restarted) {
-            showSuccess(result.message);
-        } else {
-            showToast((result.message || 'Restart not performed.') + ' ' + ((result.instructions || []).join(' ')), 'warning', 10000);
+    const resultId = channel + '-test-result';
+    const body = {};
+    const field = {webhook: 'webhook-url', discord: 'discord-webhook-url'}[channel];
+    if (field) {
+        const input = val(field);
+        if (!input.value.trim() || !input.reportValidity()) {
+            feedback(resultId, 'Enter a valid URL to test.', 'error');
+            input.focus();
+            return;
         }
-    } catch (error) {
-        showError(`Restart failed: ${error.message}`);
+        body[channel === 'discord' ? 'discord_webhook_url' : 'webhook_url'] = input.value.trim();
     }
-}
-async function clearAllData() {
-    if (!confirm('Delete all monitoring history? Devices and settings are kept. This cannot be undone.')) return;
+    const button = val('test-' + channel);
+    button.disabled = true;
+    feedback(resultId, 'Sending test…');
     try {
-        const result = await apiRequest('/api/config/reset-monitoring-data', { method: 'POST', body: {} });
-        showSuccess(result.message || 'Monitoring data cleared');
+        const result = await apiRequest('/api/config/test/' + channel, {method: 'POST', body});
+        feedback(resultId, result.message || 'Test sent.', 'saved');
     } catch (error) {
-        showError(`Clear failed: ${error.message}`);
+        feedback(resultId, 'Test failed. ' + error.message, 'error');
+    } finally {
+        button.disabled = false;
     }
-}
-function checkForUpdates() {
-    window.open('https://github.com/ShaKy8/HomeNetMon/releases', '_blank', 'noopener');
 }
 
-// Configuration history (api/config_management.py)
+async function restartService(button) {
+    if (!confirm('Restart HomeNetMon? Monitoring will be briefly interrupted.')) return;
+    button.disabled = true;
+    feedback('maintenance-status', 'Requesting restart…');
+    try {
+        const result = await apiRequest('/api/config/restart-system', {method: 'POST', body: {}});
+        const message = [result.message, ...(result.instructions || [])].filter(Boolean).join(' ');
+        feedback('maintenance-status', message, result.restarted ? 'saved' : '');
+    } catch (error) {
+        feedback('maintenance-status', 'Restart failed. ' + error.message, 'error');
+    } finally {
+        button.disabled = false;
+    }
+}
+
+async function clearPingHistory(button) {
+    if (prompt('This permanently deletes ping history and resets monitored devices’ last-seen times. Type CLEAR PING HISTORY to confirm.') !== 'CLEAR PING HISTORY') return;
+    button.disabled = true;
+    feedback('maintenance-status', 'Clearing ping history…');
+    try {
+        const result = await apiRequest('/api/config/reset-monitoring-data', {method: 'POST', body: {confirm: true}});
+        feedback('maintenance-status', result.message, 'saved');
+    } catch (error) {
+        feedback('maintenance-status', 'Could not clear ping history. ' + error.message, 'error');
+    } finally {
+        button.disabled = false;
+    }
+}
+
 async function loadConfigHistory() {
-    const rows = document.getElementById('config-history-rows');
-    if (!rows) return;
+    const rows = val('config-history-rows');
     try {
         const data = await apiRequest('/api/config-management/history?limit=50');
         const history = data.history || [];
+        historyLoaded = true;
         if (!history.length) { rows.innerHTML = '<tr><td colspan="6" class="text-muted">No changes recorded yet.</td></tr>'; return; }
-        rows.innerHTML = history.map(h => `<tr>
-            <td class="text-nowrap">${escapeHtml(h.changed_at ? new Date(h.changed_at).toLocaleString() : '')}</td>
-            <td><code>${escapeHtml(h.config_key)}</code></td>
-            <td>${escapeHtml(h.old_value ?? '')}</td>
-            <td>${escapeHtml(h.new_value ?? '')}</td>
-            <td>${escapeHtml(h.changed_by || '')}</td>
-            <td>${h.rollback_available !== false && h.old_value != null ? `<button class="btn btn-sm btn-outline-warning" onclick="rollbackConfig(${h.id}, '${escapeHtml(h.config_key)}')">Roll back</button>` : ''}</td>
-        </tr>`).join('');
+        rows.replaceChildren(...history.map(change => {
+            const row = document.createElement('tr');
+            for (const value of [change.changed_at ? new Date(change.changed_at).toLocaleString() : '',
+                change.config_key, change.old_value, change.new_value, change.changed_by]) {
+                row.insertCell().textContent = value ?? '';
+            }
+            const action = row.insertCell();
+            if (change.rollback_available !== false && change.old_value != null) {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'btn btn-sm btn-outline-secondary';
+                button.textContent = 'Roll back';
+                button.addEventListener('click', () => rollbackConfig(change.id, change.config_key, button));
+                action.appendChild(button);
+            }
+            return row;
+        }));
     } catch (error) {
-        rows.innerHTML = `<tr><td colspan="6" class="text-danger">Could not load history: ${escapeHtml(error.message)}</td></tr>`;
+        historyLoaded = false;
+        rows.replaceChildren();
+        const cell = rows.insertRow().insertCell();
+        cell.colSpan = 6;
+        cell.textContent = 'Could not load configuration history. ' + error.message;
     }
 }
-async function rollbackConfig(historyId, key) {
-    if (!confirm(`Roll back ${key} to its previous value?`)) return;
+
+async function rollbackConfig(historyId, key, button) {
+    const warning = Object.keys(settingsFields).some(hasDraft) ? ' Unsaved edits will be discarded.' : '';
+    if (!confirm('Roll back ' + key + ' to its previous value?' + warning)) return;
+    button.disabled = true;
     try {
-        const result = await apiRequest('/api/config-management/rollback', { method: 'POST', body: { key, history_id: historyId } });
-        if (result.success === false) throw new Error(result.error || 'rollback refused');
-        showSuccess(result.message || `${key} rolled back`);
+        const result = await apiRequest('/api/config-management/rollback', {method: 'POST', body: {key, history_id: historyId}});
+        if (result.success === false) throw new Error(result.error || 'Rollback refused.');
+        feedback('history-status', result.message, 'saved');
         loadConfigHistory();
         loadCurrentSettings();
     } catch (error) {
-        showError(`Rollback failed: ${error.message}`);
+        feedback('history-status', 'Rollback failed. ' + error.message, 'error');
+    } finally {
+        button.disabled = false;
     }
 }
 </script>

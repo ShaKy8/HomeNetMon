@@ -1,48 +1,75 @@
 {% extends "base_beautiful.html" %}
 
-{% block title %}{{ dashboard_title or "Network Dashboard" }} - HomeNetMon{% endblock %}
+{% block title %}{{ "Devices" if inventory_view else dashboard_title or "Overview" }} - HomeNetMon{% endblock %}
 
 {% block extra_css %}
 <style>
 /* Dashboard-specific styles */
 
-/* Hero Section */
-.hero-section {
-    background: rgba(255, 255, 255, 0.03);
-    backdrop-filter: blur(20px);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 16px;
-    padding: 2rem;
-    margin-bottom: 2rem;
-}
-:where([data-bs-theme="light"]) .hero-section {
-    background-color: rgba(255, 255, 255, 0.8);
-    border: 1px solid rgba(0, 0, 0, 0.1);
-}
-
-/* Hero Stats */
-.hero-stats {
+.overview {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-    gap: 1.5rem;
+    gap: 1rem;
+    margin-bottom: 2rem;
+    color: var(--ink);
+}
+.overview-heading, .overview-discovery-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: .75rem;
+}
+.overview-heading h1, .overview h2, .overview p { margin: 0; }
+.overview-heading h1 { font-size: clamp(1.6rem, 4vw, 2.1rem); letter-spacing: -.03em; }
+.overview h2 { font-size: 1.05rem; font-weight: 650; }
+.overview-muted { color: var(--muted-ink); }
+.overview-signals {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1px;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: .75rem;
+    background: var(--line);
+}
+.overview-signal {
+    display: grid;
+    align-content: start;
+    gap: .2rem;
+    overflow-wrap: anywhere;
+    padding: .75rem;
+    background: var(--surface);
+}
+.overview-signal small { color: var(--muted-ink); }
+.overview [data-tone="good"] { color: var(--good); }
+.overview [data-tone="attention"] { color: var(--attention); }
+.overview-panels { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 1rem; }
+.overview-panel { padding: 1rem; background: var(--surface); border: 1px solid var(--line); border-radius: .75rem; }
+.overview-panel h2 { margin-bottom: .5rem; }
+.overview-issues { list-style: none; padding: 0; margin: 0; }
+.overview-issues li { display: grid; gap: .2rem; padding: .55rem 0; }
+.overview-issues li + li { border-top: 1px solid var(--line); }
+.overview-issues a { color: var(--focus); overflow-wrap: anywhere; }
+.overview-discovery-top button { min-height: 44px; }
+.overview-discovery-detail { margin-top: .45rem !important; overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+    .overview-signals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .overview-panels { grid-template-columns: minmax(0, 1fr); }
 }
 
-.hero-stat {
-    text-align: center;
+.inventory-scopes {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: end;
+    gap: .75rem 1rem;
 }
-
-.hero-stat-value {
-    font-size: 2rem;
-    font-weight: 300;
-    margin-bottom: 0.25rem;
-}
-
-.hero-stat-label {
-    font-size: 0.75rem;
-    opacity: 0.6;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-}
+.inventory-scopes .form-check { align-self: end; padding-bottom: .45rem; }
+.inventory-scopes > div { min-width: 0; }
+.inventory-scopes label { margin-bottom: .2rem; }
+.device-card { color: var(--ink); text-decoration: none; }
+.device-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.device-status-label { color: var(--muted-ink); font-size: .875rem; }
+.devices-table th { white-space: nowrap; }
 
 /* Control Bar */
 .control-bar {
@@ -101,32 +128,6 @@
     gap: 0.5rem;
     flex-wrap: wrap;
     align-items: center;
-}
-
-/* Scan Status Indicator */
-.scan-status {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: 0.75rem 1rem;
-    background: rgba(59, 130, 246, 0.1);
-    border: 1px solid rgba(59, 130, 246, 0.3);
-    border-radius: 8px;
-    color: rgba(59, 130, 246, 0.9);
-    font-size: 0.85rem;
-    font-weight: 500;
-}
-:where([data-bs-theme="light"]) .scan-status {
-    color: #2563eb;
-}
-
-.scan-status .spin {
-    animation: spin 1s linear infinite;
-}
-
-@keyframes spin {
-    from { transform: rotate(0deg); }
-    to { transform: rotate(360deg); }
 }
 
 /* Advanced Panel (Progressive Disclosure) */
@@ -291,10 +292,6 @@
 
 /* Responsive Design */
 @media (max-width: 768px) {
-    .hero-stats {
-        grid-template-columns: repeat(2, 1fr);
-    }
-
     .devices-grid {
         grid-template-columns: 1fr;
     }
@@ -317,262 +314,66 @@
     }
 }
 
-/* Network Scan Progress Indicator Styles */
-#scan-progress-container {
-    position: fixed;
-    top: 100px;
-    right: 20px;
-    width: 420px;
-    z-index: 1050;
-    animation: slideInRight 0.5s ease-out;
-}
-
-@keyframes slideInRight {
-    from {
-        transform: translateX(100%);
-        opacity: 0;
-    }
-    to {
-        transform: translateX(0);
-        opacity: 1;
-    }
-}
-
-.scan-progress-card {
-    background: rgba(0, 0, 0, 0.85);
-    backdrop-filter: blur(20px);
-    border: 1px solid rgba(0, 255, 255, 0.3);
-    border-radius: 16px;
-    box-shadow:
-        0 0 40px rgba(0, 255, 255, 0.2),
-        0 8px 32px rgba(0, 0, 0, 0.5);
-    overflow: hidden;
-}
-:where([data-bs-theme="light"]) .scan-progress-card {
-    background-color: rgba(255, 255, 255, 0.9);
-    box-shadow: 0 0 40px rgba(0, 255, 255, 0.2), 0 8px 32px rgba(0, 0, 0, 0.17);
-}
-
-.scan-progress-header {
-    padding: 1.25rem 1.5rem;
-    background: rgba(0, 255, 255, 0.05);
-    border-bottom: 1px solid rgba(0, 255, 255, 0.2);
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-}
-
-.scan-status {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-}
-
-.scan-icon-animated {
-    font-size: 1.5rem;
-    color: #00ffff;
-    animation: pulse 2s ease-in-out infinite;
-}
-:where([data-bs-theme="light"]) .scan-icon-animated {
-    color: #2563eb;
-}
-
-@keyframes pulse {
-    0%, 100% { opacity: 0.6; transform: scale(1); }
-    50% { opacity: 1; transform: scale(1.1); }
-}
-
-.scan-title {
-    font-size: 1.1rem;
-    font-weight: 500;
-    color: #ffffff;
-}
-:where([data-bs-theme="light"]) .scan-title {
-    color: #1e293b;
-}
-
-.btn-close-scan {
-    background: transparent;
-    border: none;
-    color: rgba(255, 255, 255, 0.5);
-    font-size: 1.25rem;
-    cursor: pointer;
-    transition: all 0.3s ease;
-    padding: 0.25rem;
-}
-:where([data-bs-theme="light"]) .btn-close-scan {
-    color: rgba(0, 0, 0, 0.6);
-}
-
-.btn-close-scan:hover {
-    color: rgba(255, 255, 255, 0.8);
-    transform: rotate(90deg);
-}
-:where([data-bs-theme="light"]) .btn-close-scan:hover {
-    color: rgba(0, 0, 0, 0.9);
-}
-
-.scan-progress-body {
-    padding: 1.5rem;
-}
-
-.scan-phase {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    margin-bottom: 1.5rem;
-    color: rgba(255, 255, 255, 0.8);
-    font-size: 0.95rem;
-}
-:where([data-bs-theme="light"]) .scan-phase {
-    color: rgba(0, 0, 0, 0.9);
-}
-
-.progress-bar-container {
-    position: relative;
-    margin-bottom: 2rem;
-}
-
-.progress-bar-bg {
-    height: 8px;
-    background: rgba(255, 255, 255, 0.1);
-    border-radius: 10px;
-    overflow: hidden;
-    position: relative;
-}
-:where([data-bs-theme="light"]) .progress-bar-bg {
-    background-color: rgba(0, 0, 0, 0.08);
-}
-
-.progress-bar-fill {
-    height: 100%;
-    background: linear-gradient(90deg, #00ffff, #00cccc);
-    border-radius: 10px;
-    width: 0%;
-    transition: width 0.5s ease-out;
-    position: relative;
-    box-shadow: 0 0 20px rgba(0, 255, 255, 0.5);
-}
-
-.progress-bar-glow {
-    position: absolute;
-    top: 0;
-    right: 0;
-    width: 50px;
-    height: 100%;
-    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.5), transparent);
-    animation: shimmer 2s infinite;
-}
-
-@keyframes shimmer {
-    0% { transform: translateX(-100px); }
-    100% { transform: translateX(500px); }
-}
-
-.progress-percentage {
-    position: absolute;
-    top: -25px;
-    right: 0;
-    font-size: 0.85rem;
-    font-weight: 500;
-    color: #00ffff;
-}
-:where([data-bs-theme="light"]) .progress-percentage {
-    color: #2563eb;
-}
-
-.scan-stats {
-    display: grid;
-    grid-template-columns: repeat(4, 1fr);
-    gap: 1rem;
-}
-
-.scan-stat {
-    text-align: center;
-    padding: 0.75rem 0.5rem;
-    background: rgba(255, 255, 255, 0.03);
-    border-radius: 8px;
-    border: 1px solid rgba(255, 255, 255, 0.05);
-}
-:where([data-bs-theme="light"]) .scan-stat {
-    background-color: rgba(255, 255, 255, 0.8);
-    border: 1px solid rgba(0, 0, 0, 0.05);
-}
-
-.stat-value {
-    display: block;
-    font-size: 1.25rem;
-    font-weight: 300;
-    color: #ffffff;
-    margin-bottom: 0.25rem;
-}
-:where([data-bs-theme="light"]) .stat-value {
-    color: #1e293b;
-}
-
-.stat-label {
-    font-size: 0.7rem;
-    color: rgba(255, 255, 255, 0.5);
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-}
-:where([data-bs-theme="light"]) .stat-label {
-    color: rgba(0, 0, 0, 0.6);
-}
-
-/* Responsive adjustments for progress indicator */
-@media (max-width: 768px) {
-    #scan-progress-container {
-        width: calc(100% - 40px);
-        left: 20px;
-        right: 20px;
-    }
-
-    .scan-stats {
-        grid-template-columns: repeat(2, 1fr);
-    }
-}
 </style>
 {% endblock %}
 
 {% block content %}
-<!-- Hero Section -->
-<div class="hero-section">
-    <h1 class="page-title">{{ dashboard_title or "Network Dashboard" }}</h1>
-    <p class="page-subtitle">Real-time monitoring and management of your network</p>
-
-    <!-- Hero Stats -->
-    <div class="hero-stats">
-        <div class="hero-stat">
-            <div class="hero-stat-value text-success" id="hero-devices-online">--</div>
-            <div class="hero-stat-label">Devices Online</div>
+{% if not inventory_view %}
+<section class="overview" aria-label="Network overview">
+    <div class="overview-heading">
+        <div>
+            <h1>{{ dashboard_title or "Overview" }}</h1>
+            <p class="overview-muted" id="overview-summary-line">Waiting for monitoring data</p>
         </div>
-        <div class="hero-stat">
-            <div class="hero-stat-value text-info" id="hero-total-devices">--</div>
-            <div class="hero-stat-label">Monitored Devices</div>
-        </div>
-        <div class="hero-stat">
-            <div class="hero-stat-value text-warning" id="hero-response-time">-- ms</div>
-            <div class="hero-stat-label">Avg Response</div>
-        </div>
-        <div class="hero-stat">
-            <div class="hero-stat-value" id="hero-alerts">--</div>
-            <div class="hero-stat-label">Active Alerts</div>
-        </div>
-        <div class="hero-stat" id="hero-internet-tile" title="Gateway and internet reachability (checked every minute)">
-            <div class="hero-stat-value" id="hero-internet">
-                <span class="status-dot status-unknown"></span>--
-            </div>
-            <div class="hero-stat-label">Internet</div>
-        </div>
-        <div class="hero-stat">
-            <div class="hero-stat-value" id="hero-network-status">
-                <span class="status-dot status-up"></span>Healthy
-            </div>
-            <div class="hero-stat-label">Network Status</div>
+        <div class="d-flex flex-wrap gap-2">
+            <button type="button" class="btn-modern" id="refresh-all">Reload data</button>
+            <a class="btn-modern" href="{{ url_for('devices') }}">Browse devices</a>
         </div>
     </div>
-</div>
+    <div class="overview-signals" role="group" aria-label="Current health">
+        <div class="overview-signal">
+            <span>Internet</span><strong id="hero-internet">Checking…</strong>
+            <small id="overview-internet-time"></small>
+        </div>
+        <div class="overview-signal">
+            <span>Gateway</span><strong id="overview-gateway">Checking…</strong>
+            <small id="overview-gateway-time"></small>
+        </div>
+        <div class="overview-signal">
+            <span>Critical devices</span><strong id="overview-critical">Checking…</strong>
+            <small id="overview-critical-time"></small>
+        </div>
+        <div class="overview-signal">
+            <span>Monitor health</span><strong id="overview-monitor">Checking…</strong>
+            <small id="overview-monitor-time"></small>
+        </div>
+    </div>
+    <div class="overview-panels">
+        <section class="overview-panel" aria-labelledby="overview-issues-title">
+            <h2 id="overview-issues-title">Needs attention</h2>
+            <p id="overview-issues-empty" class="overview-muted">Waiting for health checks</p>
+            <ul class="overview-issues" id="overview-issues"></ul>
+        </section>
+        <section class="overview-panel" id="discovery" aria-labelledby="overview-discovery-title">
+            <div class="overview-discovery-top">
+                <div><h2 id="overview-discovery-title">Discovery activity</h2><p id="scan-phase-text">Checking status…</p></div>
+                <button type="button" class="btn-modern" id="scan-network" disabled>Discover devices</button>
+            </div>
+            <p class="overview-muted overview-discovery-detail" id="scan-duration"></p>
+            <p class="overview-muted overview-discovery-detail" id="scan-status"></p>
+            <p class="overview-discovery-detail" id="scan-results" hidden><strong id="devices-found"></strong> found · <strong id="new-devices"></strong> new</p>
+            <p class="visually-hidden" id="scan-announcement" role="status"></p>
+        </section>
+    </div>
+</section>
+{% else %}
+<header class="overview-heading mb-3">
+    <div><h1>Devices</h1><p id="overview-inventory-summary" class="overview-muted"></p></div>
+    <div class="d-flex flex-wrap gap-2">
+        <button type="button" class="btn-modern" id="refresh-all">Reload data</button>
+        <button type="button" class="btn-modern" id="add-device">Add device</button>
+    </div>
+</header>
 
 <!-- Control Bar -->
 <div class="control-bar">
@@ -584,31 +385,46 @@
     </div>
 
     <div class="action-buttons">
-        <button class="btn-modern btn-primary" id="refresh-all">
-            <i class="bi bi-arrow-clockwise"></i> Refresh
-        </button>
-        <button class="btn-modern" id="scan-network">
-            <i class="bi bi-radar"></i> Scan Network
-        </button>
-        <button class="btn-modern" id="add-device">
-            <i class="bi bi-plus-circle"></i> Add Device
-        </button>
-        <div class="scan-status hidden" id="scan-status">
-            <i class="bi bi-arrow-repeat spin"></i>
-            <span>Scanning network...</span>
-        </div>
+        <button class="btn-modern" id="ping-all" type="button">Ping all</button>
         <button class="btn-modern" id="toggle-advanced">
             <i class="bi bi-sliders"></i> Advanced
         </button>
         <div class="view-toggle">
-            <button id="grid-view" class="active" aria-label="Grid view" aria-pressed="true">
+            <button id="grid-view" aria-label="Grid view" aria-pressed="false">
                 <i class="bi bi-grid"></i>
             </button>
-            <button id="table-view" aria-label="Table view" aria-pressed="false">
+            <button id="table-view" class="active" aria-label="Table view" aria-pressed="true">
                 <i class="bi bi-list"></i>
             </button>
         </div>
     </div>
+</div>
+
+<div class="inventory-scopes mb-3">
+    <div>
+        <label class="form-label" for="monitoring-scope">Monitoring scope</label>
+        <select class="form-select" id="monitoring-scope" data-stale-days="{{ stale_device_days }}">
+            <option value="all">All devices</option>
+            <option value="monitored">Monitored</option>
+            <option value="unmonitored">Unmonitored</option>
+            <option value="older">Unmonitored and last seen {{ stale_device_days }}+ days ago</option>
+        </select>
+    </div>
+    <div>
+        <label class="form-label" for="status-filter">Status</label>
+        <select class="form-select" id="status-filter">
+            <option value="">Any status</option>
+            <option value="up">Online</option>
+            <option value="down">Offline</option>
+            <option value="warning">Warning</option>
+            <option value="unknown">Unknown</option>
+            <option value="unmonitored">Not monitored</option>
+        </select>
+    </div>
+    <label class="form-check">
+        <input class="form-check-input" type="checkbox" id="needs-attention">
+        <span class="form-check-label">Needs review <span class="badge bg-secondary" id="needs-attention-count" hidden>0</span></span>
+    </label>
 </div>
 
 <!-- Advanced Panel (Hidden by default) -->
@@ -616,16 +432,7 @@
     <h5 style="margin-bottom: 1rem;">Advanced Options</h5>
     <div class="row g-3">
         <div class="col-md-3">
-            <label class="form-label">Filter by Status</label>
-            <select class="form-select" id="status-filter">
-                <option value="">All Status</option>
-                <option value="up">Online Only</option>
-                <option value="down">Offline Only</option>
-                <option value="warning">Issues Only</option>
-            </select>
-        </div>
-        <div class="col-md-3">
-            <label class="form-label">Device Type</label>
+            <label class="form-label" for="type-filter">Device type</label>
             <select class="form-select" id="type-filter">
                 <option value="">All Types</option>
                 <option value="network">Network Equipment</option>
@@ -638,27 +445,13 @@
             </select>
         </div>
         <div class="col-md-3">
-            <label class="form-label">Group</label>
+            <label class="form-label" for="group-filter">Group</label>
             <select class="form-select" id="group-filter">
                 <option value="">All groups</option>
             </select>
         </div>
         <div class="col-md-3">
-            <label class="form-label">Archived devices</label>
-            <div class="form-check form-switch mt-1">
-                <input class="form-check-input" type="checkbox" id="show-archived">
-                <label class="form-check-label" for="show-archived">Show devices not seen for 30+ days</label>
-            </div>
-        </div>
-        <div class="col-md-3">
-            <label class="form-label">Needs attention <span class="badge bg-warning text-dark ms-1" id="needs-attention-count" hidden>0</span></label>
-            <div class="form-check form-switch mt-1">
-                <input class="form-check-input" type="checkbox" id="needs-attention">
-                <label class="form-check-label" for="needs-attention" title="Devices with no name or an unknown type; edit them inline">Only unnamed or untyped devices</label>
-            </div>
-        </div>
-        <div class="col-md-3">
-            <label class="form-label">Sort By</label>
+            <label class="form-label" for="sort-by">Sort by</label>
             <select class="form-select" id="sort-by">
                 <option value="name">Name</option>
                 <option value="status">Status</option>
@@ -667,13 +460,13 @@
             </select>
         </div>
         <div class="col-md-3">
-            <label class="form-label">Bulk Actions</label>
+            <span class="form-label">Matching devices</span>
             <div class="btn-group w-100">
                 <button class="btn btn-sm btn-success" id="bulk-enable">
-                    Enable All
+                    Enable monitoring
                 </button>
                 <button class="btn btn-sm btn-warning" id="bulk-disable">
-                    Disable All
+                    Disable monitoring
                 </button>
             </div>
         </div>
@@ -682,7 +475,7 @@
     <!-- Quick Actions Row -->
     <div class="row g-3 mt-2">
         <div class="col-md-12">
-            <div class="d-flex gap-2">
+            <div class="d-flex flex-wrap gap-2">
                 <button class="btn-modern btn-sm" id="export-csv">
                     <i class="bi bi-download"></i> Export CSV
                 </button>
@@ -700,74 +493,26 @@
     </div>
 </div>
 
-<!-- Network Scan Progress Indicator -->
-<div id="scan-progress-container" class="hidden" role="status" aria-live="polite">
-    <div class="scan-progress-card">
-        <div class="scan-progress-header">
-            <div class="scan-status">
-                <i class="bi bi-radar scan-icon-animated"></i>
-                <span class="scan-title">Network Scan in Progress</span>
-            </div>
-            <button class="btn-close-scan" onclick="closeScanProgress()" title="Hide progress">
-                <i class="bi bi-x"></i>
-            </button>
-        </div>
-
-        <div class="scan-progress-body">
-            <div class="scan-phase" id="scan-phase">
-                <i class="bi bi-hourglass-split spinning"></i>
-                <span id="scan-phase-text">Initializing scan...</span>
-            </div>
-
-            <div class="progress-bar-container">
-                <div class="progress-bar-bg">
-                    <div class="progress-bar-fill" id="scan-progress-bar"></div>
-                    <div class="progress-bar-glow"></div>
-                </div>
-                <div class="progress-percentage" id="scan-progress-percentage">0%</div>
-            </div>
-
-            <div class="scan-stats">
-                <div class="scan-stat">
-                    <span class="stat-value" id="devices-found">0</span>
-                    <span class="stat-label">Devices Found</span>
-                </div>
-                <div class="scan-stat">
-                    <span class="stat-value" id="new-devices">0</span>
-                    <span class="stat-label">New Devices</span>
-                </div>
-                <div class="scan-stat">
-                    <span class="stat-value" id="scan-duration">0:00</span>
-                    <span class="stat-label">Duration</span>
-                </div>
-                <div class="scan-stat">
-                    <span class="stat-value" id="eta-time">--</span>
-                    <span class="stat-label">ETA</span>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
 <!-- Devices Container -->
 <div class="modern-card">
     <div class="card-header">
         <h5 class="mb-0">
             <i class="bi bi-hdd-network"></i> Network Devices
             <span class="badge bg-secondary ms-2" id="device-count">0</span>
+
         </h5>
         <div id="view-info" style="font-size: 0.85rem; opacity: 0.7;">
-            Grid View
+            Table view
         </div>
     </div>
     <div class="card-body">
         <!-- Grid View -->
-        <div id="devices-grid-view" class="devices-grid">
+        <div id="devices-grid-view" class="devices-grid hidden">
             <!-- Device cards will be populated here -->
         </div>
 
         <!-- Table View (hidden by default) -->
-        <div id="devices-table-view" class="hidden table-responsive">
+        <div id="devices-table-view" class="table-responsive">
             <table class="devices-table">
                 <thead id="devices-table-head">
                     <tr>
@@ -796,13 +541,15 @@
         <div id="no-devices" class="text-center py-5 hidden">
             <i class="bi bi-router" style="font-size: 3rem; opacity: 0.3;"></i>
             <h5 style="margin-top: 1rem; opacity: 0.7;">No devices found</h5>
-            <p style="opacity: 0.5;">Click "Scan Network" to discover devices</p>
+            <p style="opacity: 0.5;">Try another filter, or <a href="{{ url_for('dashboard') }}#discovery">discover devices from Overview</a>.</p>
         </div>
     </div>
 </div>
+{% endif %}
 {% endblock %}
 
 {% block extra_js %}
+{% if inventory_view %}
 
 <!-- Add device modal -->
 <div class="modal fade" id="addDeviceModal" tabindex="-1" aria-labelledby="addDeviceTitle">
@@ -875,6 +622,7 @@
     </div>
 </div>
 
+{% endif %}
 <script>window.DEVICE_TYPES = {{ device_types|tojson }};</script>
 <script src="{{ url_for('static', filename='js/dashboard-page.js') }}?v={{ app_version }}"></script>
 {% endblock %}

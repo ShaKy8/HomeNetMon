@@ -444,12 +444,18 @@ def create_app():
     @app.route('/monitored-hosts')
     def monitored_hosts():
         """Redirect to unified dashboard - all device management now in one place"""
-        return redirect(url_for('dashboard'))
+        return redirect(url_for('devices'))
 
     @app.route('/devices')
     def devices():
-        """Redirect to unified dashboard - all device management now in one place"""
-        return redirect(url_for('dashboard'))
+        """Device inventory and monitoring controls."""
+        from models import Configuration
+
+        try:
+            stale_days = max(1, int(Configuration.get_value('stale_device_days', Config.STALE_DEVICE_DAYS)))
+        except (TypeError, ValueError):
+            stale_days = Config.STALE_DEVICE_DAYS
+        return render_template('dashboard.html', inventory_view=True, stale_device_days=stale_days)
 
     @app.route('/security_dashboard')
     def security_dashboard_underscore_redirect():

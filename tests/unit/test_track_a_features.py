@@ -52,14 +52,14 @@ class TestNewDeviceAlerts:
         assert len(alerts) == 1 and alerts[0].severity == 'info' and 'newbie' in alerts[0].message
 
 
-class TestSettingsAndDashboardAdditions:
+class TestSettingsAndInventoryAdditions:
 
     def test_settings_has_history_section(self, client):
         html = client.get('/settings').get_data(as_text=True)
         assert 'id="history"' in html and '/api/config-management/history' in html and '/api/config-management/rollback' in html
 
-    def test_dashboard_has_group_filter(self, client):
-        html = client.get('/').get_data(as_text=True)
+    def test_device_inventory_has_group_filter(self, client):
+        html = client.get('/devices').get_data(as_text=True)
         assert 'id="group-filter"' in html
         from pathlib import Path
         js = (Path(__file__).resolve().parents[2] / 'static/js/dashboard-page.js').read_text()

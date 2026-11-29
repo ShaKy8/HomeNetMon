@@ -6,7 +6,7 @@ Where this file and the code disagree, the code is right: follow the code and co
 
 ## 1. What this project is
 
-HomeNetMon is a Flask + SQLAlchemy + Socket.IO web app that monitors the devices on one home or small-office subnet (a single `/24`). It discovers devices (kernel ARP table plus an nmap ping sweep), pings them on an interval, checks the internet link, port-scans on a schedule, raises alerts, sends notifications (ntfy push, email, webhook, Discord) and serves a server-rendered Bootstrap dashboard with live WebSocket updates. It is not meant for corporate networks. Current version: 2.10.1.
+HomeNetMon is a Flask + SQLAlchemy + Socket.IO web app that monitors the devices on one home or small-office subnet (a single `/24`). It discovers devices (kernel ARP table plus an nmap ping sweep), pings them on an interval, checks the internet link, port-scans on a schedule, raises alerts, sends notifications (ntfy push, email, webhook, Discord) and serves a server-rendered Bootstrap dashboard with live WebSocket updates. It is not meant for corporate networks. Current version: 2.11.0.
 
 Three properties shape every decision:
 
@@ -52,8 +52,8 @@ Treat this checkout as a live system, not a sandbox.
 | `monitoring/` | `scanner.py`, `monitor.py`, `alerts.py`, `wan_monitor.py`, `bandwidth_monitor.py`, and the helpers `ping.py`, `neighbors.py`, `mdns.py`, `device_classifier.py`, `notification_policy.py`, `iot_device_optimizer.py`. |
 | `services/` | Thread owners `security_scanner.py`, `performance_monitor.py`, `resource_monitor.py`; shared logic `retention.py`, `device_counts.py`, `configuration_service.py`, `push_notifications.py`, `alert_correlation.py`, `alert_priority.py`, `query_cache.py`, `performance_cache.py`, `rate_limiter.py`, `pagination.py`, `tailscale.py`, `websocket_throttle.py`, `device_control.py`, `health_score.py`, `network_topology.py`. |
 | `performance_middleware.py`, `api_documentation.py` | Response timing and cache headers; OpenAPI, `/api/docs`, `/api/redoc`. |
-| `templates/` | `base_beautiful.html` (layout and the shared theme), `components/navbar.html`, one template per page. |
-| `static/` | `js/ui-feedback.js`, `js/csrf-handler.js`, `js/dashboard-page.js`, `js/security-page.js`, icons, images, `manifest.json`. There is no CSS file; styles are inline in the templates. |
+| `templates/` | `base_beautiful.html` (layout and legacy theme styles), `components/navbar.html`, one template per page. |
+| `static/` | `js/ui-feedback.js`, `js/csrf-handler.js`, `js/dashboard-page.js`, `js/security-page.js`, shared layout and theme in `css/shell.css`, versioned browser assets in `vendor/`, icons, images, `manifest.json`. Legacy page styles live in their templates. |
 | `tests/` | `conftest.py`, `fixtures/`, `unit/` (with `unit/models/` and `unit/services/`), `integration/test_api_endpoints.py`. |
 | `TestHomeNetmon.js`, `playwright.config.js`, `package.json` | Browser end-to-end suite (Playwright). Node is used for nothing else. |
 | `scripts/` | Operational tools, not runtime: `backup_database.py`, `db/` (one-shot schema and data fixes), `ops/homenetmon_watchdog.py`, `generate_api_reference.py`, `migrations/` (historical). |
@@ -378,9 +378,9 @@ client.post('/api/devices', json={...}, headers={'X-CSRF-Token': token})
 
 ### User interface
 
-- Server-rendered Jinja, Bootstrap 5.3.0, vanilla JavaScript. No framework, no bundler, no CSS file, no npm runtime packages. No new CDN hosts or web fonts: the CSP allows only `cdn.jsdelivr.net` and `cdn.socket.io`. CDN URLs carry an exact version, and a test checks it.
+- Server-rendered Jinja, Bootstrap 5.3.0, vanilla JavaScript. The app loads its browser assets locally from exact-version directories in `static/vendor/`. Preserve the no-build setup and check the core pages with external requests blocked.
 - Every page extends `base_beautiful.html` and fills the blocks `title`, `extra_css`, `content` and `extra_js`. The `extra_css` block holds the page's own `<style>` element.
-- The shared theme is the `<style>` block of `base_beautiful.html`. Colours are literals; only the Network Map page defines CSS variables (`--topology-*`), for itself. There are two themes, and the navbar toggle stores the choice in `localStorage`. The base has light rules with dark overrides under `[data-bs-theme="dark"]`. Page-level CSS is the other way round: each rule is written for dark, and a rule whose colours only work on a dark page is followed directly by its light twin, the same selector behind `:where([data-bs-theme="light"])`, holding only the changed colours. `:where()` adds no specificity, so the twin wins and loses exactly where its dark rule does. Take the light values from the pairs in the base: white text becomes `#1e293b`, a white-alpha fill becomes `rgba(255, 255, 255, 0.8)` on a card or input and a black-alpha tint elsewhere, a white-alpha border becomes black-alpha, a pastel such as `#86efac` becomes its dark shade `#15803d`. **Dark is the reference theme**: design there, then check the light theme as well.
+- The shared shell and its semantic theme variables live in `static/css/shell.css`. The theme toggle stores light or dark in `localStorage`. Legacy base styles in `base_beautiful.html` have light rules with dark overrides under `[data-bs-theme="dark"]`. Legacy page-level CSS is the other way round: each rule is written for dark, and a rule whose colours only work on a dark page is followed directly by its light twin, the same selector behind `:where([data-bs-theme="light"])`, holding only the changed colours. `:where()` adds no specificity, so the twin wins and loses exactly where its dark rule does. Take the light values from the pairs in the base: white text becomes `#1e293b`, a white-alpha fill becomes `rgba(255, 255, 255, 0.8)` on a card or input and a black-alpha tint elsewhere, a white-alpha border becomes black-alpha, a pastel such as `#86efac` becomes its dark shade `#15803d`. **Dark is the reference theme**: design there, then check the light theme as well.
 - Palette:
 
 | Role | Colour |
@@ -401,7 +401,7 @@ client.post('/api/devices', json={...}, headers={'X-CSRF-Token': token})
 - Layout: the content container is at most 1600 px wide, the base breakpoint is 768 px, and buttons are at least 44 by 44 px. Check new UI at phone width.
 - Wording is short, plain and in sentence case ("Device offline", "New open port"), as in `Alert.ALERT_TITLES`.
 - Feedback: `showSuccess()`, `showError()` or `showToast()` for results; `showGlobalLoading()` / `hideGlobalLoading()` or `.loading-skeleton` while waiting; an explicit empty state (icon plus muted text) instead of a blank area; `confirm()` before a destructive action.
-- Scripts: Bootstrap, Socket.IO and Chart.js load with `defer`, so page code that uses `bootstrap`, `io` or `Chart` must start from `DOMContentLoaded`. Static URLs end with `?v={{ app_version }}`.
+- Scripts: Bootstrap, Socket.IO and Chart.js load with `defer`, so page code that uses `bootstrap`, `io` or `Chart` must start from `DOMContentLoaded`. Application asset URLs end with `?v={{ app_version }}`. Vendored browser distributions carry their exact versions in the directory names.
 - Requests: `apiRequest(url, {method, body, headers})` returns parsed JSON and throws on a non-2xx status (the error has `.status` and `.data`); a 200 with `success: false` does not throw, so check it. Plain `fetch` also works; the CSRF header is added for you either way.
 - Live data: take the socket from `window.liveSocket()`, subscribe on `connect` and also at once when it is already connected:
 
@@ -497,7 +497,7 @@ The owner decided these. Do not reopen or rebuild them without being asked.
 - The app must work when reached over Tailscale. It does not monitor tailnet peers.
 - Deployment is the systemd units plus one Dockerfile and compose file. No Kubernetes, Helm or bundled reverse proxy.
 - The outside watchdog only notifies. It never restarts the service.
-- The page set is complete; retired pages stay redirects.
+- The site has separate Overview and Devices pages. Retired aliases continue to redirect.
 
 ## 10. Before you say a task is done
 

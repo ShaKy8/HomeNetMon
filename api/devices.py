@@ -884,18 +884,21 @@ def scan_network():
     if not scanner:
         raise ExternalServiceError('Network scanner', 'Scanner not available')
 
-    if not scanner.scan_network(background=True):
+    scan = scanner.scan_network(background=True)
+    if not scan:
         return jsonify({
             'success': False,
             'message': 'Scan already in progress',
-            'scan_in_progress': True
+            'scan_in_progress': True,
+            'scan': scanner.scan_status(),
         }), 409
 
     return jsonify({
         'success': True,
         'message': 'Network scan started',
         'estimated_duration': 120,
-        'scan_id': datetime.utcnow().timestamp()
+        'scan_id': scan['scan_id'],
+        'scan': scan,
     }), 200
 
 
@@ -934,17 +937,19 @@ def reclassify_devices():
 @create_endpoint_limiter('relaxed')
 @handle_errors()
 def get_scan_status():
-    """Get current scan status"""
+    """Get the active or most recent discovery scan in the current worker."""
     # Get scanner instance from app
     scanner = current_app._scanner if hasattr(current_app, '_scanner') else None
 
     if not scanner:
         return jsonify({
             'scan_in_progress': False,
+            'scan': None,
             'message': 'Scanner not available'
         }), 200
 
     return jsonify({
         'scan_in_progress': scanner.is_scanning,
-        'timestamp': datetime.utcnow().isoformat() + 'Z'
+        'timestamp': datetime.utcnow().isoformat() + 'Z',
+        'scan': scanner.scan_status(),
     }), 200

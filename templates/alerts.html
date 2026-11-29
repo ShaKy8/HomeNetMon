@@ -539,17 +539,46 @@
         justify-content: center;
     }
 }
+.alert-inbox-heading {
+    display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap;
+    gap: .75rem; margin-bottom: 1rem; color: var(--ink);
+}
+.alert-inbox-heading h1 { letter-spacing: -.03em; margin: 0; }
+.alert-inbox-heading p { color: var(--muted-ink); margin: .3rem 0 0; }
+.controls-section.alert-inbox-controls {
+    display: block; background: var(--surface); border: 1px solid var(--line);
+    border-radius: .75rem; padding: .85rem; margin-bottom: .75rem; backdrop-filter: none;
+}
+.alert-bulk-tools, .alert-row-more { color: var(--muted-ink); }
+.alert-bulk-tools { margin-top: .65rem; }
+.alert-bulk-tools:not([open]) { align-self: start; }
+.alert-bulk-tools .action-buttons { margin-top: .5rem; gap: .5rem; }
+.alert-bulk-tools summary, .alert-row-more summary { min-height: 38px; padding: .45rem .25rem; color: var(--focus); }
+.alert-row-more button { display: block; }
+#alerts-grid.alerts-grid { grid-template-columns: minmax(0, 1fr); gap: .65rem; }
+#alerts-grid .alert-card {
+    background: var(--surface); color: var(--ink); border-color: var(--line);
+    border-radius: .75rem; padding-top: .85rem; padding-bottom: .85rem; backdrop-filter: none;
+}
+#alerts-grid .alert-title a, #alerts-grid .alert-device a { color: var(--focus); }
+#alerts-grid .alert-message, #alerts-grid .alert-timestamp { color: var(--muted-ink); }
 </style>
 {% endblock %}
 
 {% block content %}
-<div class="page-header">
-    <h1 class="page-title">Network Alerts</h1>
-    <p class="page-subtitle">Acknowledge, resolve and review alerts from every monitor</p>
+<header class="alert-inbox-heading">
+    <div><h1>Alerts</h1><p>Review unresolved alerts and see what changed.</p></div>
+    <div class="d-flex flex-wrap gap-2">
+        <button class="btn-modern" type="button" onclick="openSuppressions()" id="suppressions-btn">Quiet hours &amp; rules</button>
+        <button class="btn-modern" type="button" onclick="alertsManager.refresh()">Reload alerts</button>
+    </div>
+</header>
+<div id="alert-scope" class="d-flex flex-wrap gap-2 align-items-center mb-3 hidden">
+    <span id="alert-scope-label"></span>
+    <a href="/alerts" id="alert-scope-link">Back to alerts</a>
 </div>
-
-<div class="controls-section">
-    <div class="search-filter-section">
+<div class="controls-section alert-inbox-controls">
+    <div class="search-filter-section" id="alert-filters">
         <div class="search-box">
             <i class="bi bi-search search-icon"></i>
             <input type="text" id="search-input" placeholder="Search message, device or IP..." autocomplete="off" aria-label="Search alerts">
@@ -573,13 +602,15 @@
             </select>
             <select id="time-filter" class="filter-select" aria-label="Time range">
                 <option value="24">Last 24 hours</option>
-                <option value="168" selected>Last 7 days</option>
+                <option value="168">Last 7 days</option>
                 <option value="720">Last 30 days</option>
-                <option value="0">All time</option>
+                <option value="0" selected>All time</option>
             </select>
         </div>
     </div>
-    <div class="action-buttons">
+    <details class="alert-bulk-tools" id="alert-bulk-tools">
+        <summary>Bulk actions <span class="text-muted" id="selected-alert-count" aria-live="polite"></span></summary>
+        <div class="action-buttons">
         <button class="btn-modern btn-secondary" onclick="alertsManager.selectAllOnPage()" id="select-all-btn">
             <i class="bi bi-check2-square"></i> Select page
         </button>
@@ -595,7 +626,7 @@
         <button class="btn-modern btn-secondary" onclick="alertsManager.acknowledgeAllFiltered()" id="ack-all-btn" title="Acknowledge every open alert matching the current filters">
             <i class="bi bi-eye-fill"></i> Acknowledge all (filtered)
         </button>
-        <div class="dropdown" style="display: inline-block;">
+        <div id="global-alert-delete" class="dropdown" style="display: inline-block;">
             <button class="btn-modern btn-danger dropdown-toggle" type="button" id="bulkDeleteDropdown" data-bs-toggle="dropdown" aria-expanded="false">
                 <i class="bi bi-funnel"></i> Bulk delete
             </button>
@@ -611,13 +642,8 @@
                 <li><a class="dropdown-item text-danger" href="#" onclick="deleteAllAlerts()">Delete ALL alerts...</a></li>
             </ul>
         </div>
-        <button class="btn-modern btn-secondary" onclick="openSuppressions()" id="suppressions-btn" title="Quiet hours and suppression rules">
-            <i class="bi bi-bell-slash"></i> Quiet hours &amp; rules
-        </button>
-        <button class="btn-modern btn-primary" onclick="alertsManager.refresh()">
-            <i class="bi bi-arrow-clockwise"></i> Refresh
-        </button>
-    </div>
+        </div>
+    </details>
 </div>
 
 <div id="alerts-facets" class="text-muted small mb-2" aria-live="polite"></div>
@@ -638,8 +664,8 @@
     <!-- Empty State -->
     <div id="no-alerts-state" class="empty-state hidden">
         <i class="bi bi-shield-check"></i>
-        <h3>No alerts match</h3>
-        <p>Nothing needs attention for the selected filters.</p>
+        <h3 id="no-alerts-title">No alerts match</h3>
+        <p id="no-alerts-detail">Nothing needs attention for the selected filters.</p>
     </div>
 
     <!-- Error State -->
@@ -723,43 +749,88 @@ class AlertsManager {
     constructor() {
         this.alerts = [];
         this.selected = new Set();
-        this.page = 1;
+        const params = new URLSearchParams(window.location.search);
+        this.alertId = params.get('alert_id');
+        this.deviceId = params.get('device_id') || '';
+        this.alertType = params.get('alert_type') || '';
+        this.securityAlerts = params.get('alert_type_prefix') === 'security_';
+        this.page = Math.max(1, Number.parseInt(params.get('page'), 10) || 1);
         this.perPage = 50;
         this.pagination = { total: 0, pages: 1 };
-        this.isLoading = false;
+        this.requestId = 0;
         this.socket = null;
-        this.reload = debounce(() => this.loadAlerts(), 800);
+        this.reload = debounce(() => this.loadAlerts(false), 800);
+        this.setContext(params);
         this.bindEvents();
         this.initializeSocketIO();
         this.loadAlerts();
     }
 
-    // ---- filters -> query string
-    filters() {
-        return {
-            severity: document.getElementById('severity-filter').value,
-            status: document.getElementById('status-filter').value,
-            hours: document.getElementById('time-filter').value,
-            q: document.getElementById('search-input').value.trim()
-        };
+    setContext(params) {
+        for (const [key, id] of [['severity', 'severity-filter'], ['status', 'status-filter'], ['hours', 'time-filter']]) {
+            const control = document.getElementById(id);
+            const value = params.get(key);
+            if ([...control.options].some(option => option.value === value)) control.value = value;
+        }
+        document.getElementById('search-input').value = params.get('q') || '';
+        const exact = this.alertId !== null;
+        if (exact || this.deviceId || this.alertType || this.securityAlerts) {
+            document.getElementById('alert-scope').classList.remove('hidden');
+            document.getElementById('alert-scope-label').textContent = exact ? 'Linked alert' :
+                this.deviceId ? 'Alerts for this device' : this.securityAlerts ? 'Security alerts' : 'Alerts by type';
+            document.getElementById('alert-scope-link').textContent = exact && this.securityAlerts ? 'Open Security' :
+                exact && this.deviceId ? 'View this device’s alerts' : 'View all alerts';
+            document.getElementById('alert-scope-link').href = exact && this.securityAlerts ? '/security' :
+                exact && this.deviceId ? '/alerts?device_id=' + encodeURIComponent(this.deviceId) : '/alerts';
+            document.getElementById('global-alert-delete').classList.add('hidden');
+        }
+        if (exact) {
+            this.page = 1;
+            for (const id of ['alert-filters', 'alert-bulk-tools']) {
+                document.getElementById(id).classList.add('hidden');
+            }
+            document.getElementById('no-alerts-title').textContent = 'This alert is no longer available';
+            document.getElementById('no-alerts-detail').textContent = 'It may have expired or been deleted.';
+        }
     }
 
-    query(extra = {}) {
-        const f = this.filters();
-        const params = new URLSearchParams({ status: f.status, hours: f.hours, page: this.page, per_page: this.perPage, ...extra });
-        if (f.severity) params.set('severity', f.severity);
-        if (f.q) params.set('q', f.q);
-        return params.toString();
+    filters() {
+        const params = {
+            status: document.getElementById('status-filter').value,
+            hours: document.getElementById('time-filter').value
+        };
+        const severity = document.getElementById('severity-filter').value;
+        const search = document.getElementById('search-input').value.trim();
+        if (severity) params.severity = severity;
+        if (search) params.q = search;
+        if (this.deviceId) params.device_id = this.deviceId;
+        if (this.alertType) params.alert_type = this.alertType;
+        if (this.securityAlerts) params.alert_type_prefix = 'security_';
+        return params;
+    }
+
+    query() {
+        if (this.alertId !== null) return new URLSearchParams({ alert_id: this.alertId }).toString();
+        const filters = this.filters();
+        const sort = ['active', 'unacknowledged'].includes(filters.status) ? 'priority_score' : 'created_at';
+        return new URLSearchParams({ ...filters, sort, page: this.page, per_page: this.perPage }).toString();
+    }
+
+    changePage(page) {
+        this.page = page;
+        this.selected.clear();
+        window.history.replaceState(null, '', '/alerts?' + this.query());
+        this.loadAlerts();
     }
 
     bindEvents() {
         ['severity-filter', 'status-filter', 'time-filter'].forEach(id => {
-            document.getElementById(id).addEventListener('change', () => { this.page = 1; this.loadAlerts(); });
+            document.getElementById(id).addEventListener('change', () => this.changePage(1));
         });
-        document.getElementById('search-input').addEventListener('input', debounce(() => { this.page = 1; this.loadAlerts(); }, 300));
+        document.getElementById('search-input').addEventListener('input', debounce(() => this.changePage(1), 300));
         document.addEventListener('keydown', (e) => {
             const typing = e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT');
-            if (typing) return;
+            if (typing || this.alertId !== null) return;
             if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') { e.preventDefault(); this.selectAllOnPage(); }
         });
     }
@@ -768,8 +839,8 @@ class AlertsManager {
     initializeSocketIO() {
         if (typeof io === 'undefined') return;
         try {
-            this.socket = (typeof window.liveSocket === 'function' && window.liveSocket()) ||
-                io({ timeout: 10000, reconnection: true, reconnectionDelay: 1000, reconnectionAttempts: 5 });
+            this.socket = typeof window.liveSocket === 'function' ? window.liveSocket() : null;
+            if (!this.socket) return;
             const subscribe = () => this.socket.emit('subscribe_to_updates', { types: ['alerts'] });
             this.socket.on('connect', () => {
                 if (typeof updateConnectionStatus === 'function') updateConnectionStatus(true);
@@ -790,24 +861,28 @@ class AlertsManager {
     }
 
     // ---- loading + rendering
-    async loadAlerts() {
-        if (this.isLoading) return;
-        this.isLoading = true;
-        this.setState('loading');
+    async loadAlerts(showLoading = true) {
+        const requestId = ++this.requestId;
+        document.getElementById('ack-all-btn').disabled =
+            ['acknowledged', 'resolved'].includes(this.filters().status);
+        if (showLoading) this.setState('loading');
         try {
             const data = await apiRequest(`/api/monitoring/alerts?${this.query()}`);
+            if (requestId !== this.requestId) return;
             this.alerts = data.alerts || [];
             this.pagination = data.pagination || { total: this.alerts.length, pages: 1, page: 1 };
-            if (this.pagination.page && this.pagination.page !== this.page) this.page = this.pagination.page;
+            if (this.page > this.pagination.pages) {
+                this.changePage(this.pagination.pages);
+                return;
+            }
             const visible = new Set(this.alerts.map(a => a.id));
             this.selected.forEach(id => { if (!visible.has(id)) this.selected.delete(id); });
             this.renderFacets(data.facets);
             this.render();
         } catch (error) {
+            if (requestId !== this.requestId) return;
             document.getElementById('error-message').textContent = error.message;
             this.setState('error');
-        } finally {
-            this.isLoading = false;
         }
     }
 
@@ -831,11 +906,24 @@ class AlertsManager {
     }
 
     render() {
-        if (!this.alerts.length) { this.setState('empty'); return; }
+        if (!this.alerts.length) {
+            this.updateSelectionUI();
+            this.setState('empty');
+            return;
+        }
         const grid = document.getElementById('alerts-grid');
+        const focused = document.activeElement?.closest('.alert-card');
+        const focusId = focused?.dataset.alertId;
+        const focusAction = document.activeElement?.dataset.alertAction;
         grid.innerHTML = this.alerts.map(a => this.renderCard(a)).join('');
         grid.style.display = 'grid';
         this.setState('grid');
+        if (focusId && focusAction) {
+            const control = grid.querySelector(`[data-alert-id="${CSS.escape(focusId)}"] [data-alert-action="${CSS.escape(focusAction)}"]`);
+            const details = control?.closest('details');
+            if (details) details.open = true;
+            control?.focus();
+        }
         this.renderPager();
         this.updateSelectionUI();
     }
@@ -849,8 +937,8 @@ class AlertsManager {
         document.getElementById('pager-next').disabled = this.page >= p.pages;
     }
 
-    prevPage() { if (this.page > 1) { this.page -= 1; this.loadAlerts(); } }
-    nextPage() { if (this.page < this.pagination.pages) { this.page += 1; this.loadAlerts(); } }
+    prevPage() { if (this.page > 1) this.changePage(this.page - 1); }
+    nextPage() { if (this.page < this.pagination.pages) this.changePage(this.page + 1); }
     refresh() { this.loadAlerts(); }
 
     renderCard(alert) {
@@ -858,14 +946,21 @@ class AlertsManager {
         const acked = !!alert.acknowledged && !resolved;
         const severity = escapeHtml(alert.severity || 'info');
         const deviceLabel = escapeHtml(alert.device_name || alert.device_ip || 'Unknown device');
-        const device = alert.device_id ? `<a href="/device/${alert.device_id}">${deviceLabel}</a>` : deviceLabel;
+        const returnQuery = new URLSearchParams({ from_alerts: this.alertId !== null ? window.location.search : this.query() });
+        const deviceLink = '/device/' + alert.device_id + '?' + returnQuery;
+        const device = alert.device_id ? '<a data-alert-action="device" href="' + escapeHtml(deviceLink) + '">' + deviceLabel + '</a>' : deviceLabel;
+        const linkedAlert = new URLSearchParams({ alert_id: alert.id });
+        if ((alert.alert_type || '').startsWith('security_')) linkedAlert.set('alert_type_prefix', 'security_');
+        else if (alert.device_id) linkedAlert.set('device_id', alert.device_id);
+        const title = escapeHtml(alert.title || alert.alert_type || 'Alert');
+        const titleLink = this.alertId !== null ? title : '<a data-alert-action="detail" href="/alerts?' + escapeHtml(linkedAlert) + '">' + title + '</a>';
         const priority = alert.priority_level ? `<span class="status-badge priority" title="Priority score ${escapeHtml(alert.priority_score ?? '')}">${escapeHtml(alert.priority_level)}</span>` : '';
         return `
             <div class="alert-card ${severity} ${resolved ? 'resolved' : ''} ${acked ? 'acknowledged' : ''}" data-alert-id="${alert.id}">
-                <label class="alert-select"><input type="checkbox" class="alert-checkbox" aria-label="Select alert" onchange="alertsManager.toggleSelect(${alert.id})"></label>
+                ${this.alertId === null ? `<label class="alert-select"><input type="checkbox" class="alert-checkbox" data-alert-action="select" aria-label="Select alert" onchange="alertsManager.toggleSelect(${alert.id})"></label>` : ''}
                 <div class="alert-header">
                     <div>
-                        <div class="alert-title">${escapeHtml(alert.title || alert.alert_type || 'Alert')}</div>
+                        <div class="alert-title">${titleLink}</div>
                         <div class="alert-device"><i class="bi bi-router"></i> ${device}</div>
                     </div>
                     <div class="alert-status">
@@ -884,9 +979,12 @@ class AlertsManager {
                     ${resolved ? `<span class="text-muted">• Resolved ${this.timeAgo(alert.resolved_at)}</span>` : ''}
                 </div>
                 <div class="alert-actions">
-                    ${!resolved && !acked ? `<button class="btn-modern btn-secondary" onclick="alertsManager.acknowledge(${alert.id})"><i class="bi bi-eye"></i> Acknowledge</button>` : ''}
-                    ${!resolved ? `<button class="btn-modern btn-warning" onclick="alertsManager.resolve(${alert.id})"><i class="bi bi-check-circle"></i> Resolve</button>` : ''}
-                    <button class="btn-modern btn-danger" onclick="alertsManager.remove(${alert.id})"><i class="bi bi-trash"></i> Delete</button>
+                    ${!resolved && !acked ? `<button class="btn-modern" data-alert-action="acknowledge" onclick="alertsManager.acknowledge(${alert.id})"><i class="bi bi-eye"></i> Acknowledge</button>` : ''}
+                    ${!resolved ? `<button class="btn-modern" data-alert-action="resolve" onclick="alertsManager.resolve(${alert.id})"><i class="bi bi-check-circle"></i> Resolve</button>` : ''}
+                    <details class="alert-row-more">
+                        <summary>More</summary>
+                        <button class="btn-modern btn-danger" data-alert-action="delete" onclick="alertsManager.remove(${alert.id})">Delete alert</button>
+                    </details>
                 </div>
             </div>`;
     }
@@ -914,6 +1012,7 @@ class AlertsManager {
 
     updateSelectionUI() {
         const n = this.selected.size;
+        document.getElementById('selected-alert-count').textContent = n ? `· ${n} selected` : '';
         ['ack-btn', 'resolve-btn', 'delete-btn'].forEach(id => { document.getElementById(id).disabled = n === 0; });
         const all = this.alerts.length && this.alerts.every(a => this.selected.has(a.id));
         document.getElementById('select-all-btn').innerHTML = all
@@ -973,18 +1072,17 @@ class AlertsManager {
     }
 
     acknowledgeAllFiltered() {
-        const f = this.filters();
+        const filters = this.filters();
+        if (this.alertId !== null || ['acknowledged', 'resolved'].includes(filters.status)) return;
         if (!confirm('Acknowledge every open alert matching the current filters?')) return;
-        const body = { acknowledged_by: 'web_user', hours: f.hours };
-        if (f.severity) body.severity = f.severity;
-        if (f.q) body.q = f.q;
+        const body = { ...filters, acknowledged_by: 'web_user' };
         return this.act('Alerts acknowledged', () => apiRequest('/api/monitoring/alerts/acknowledge-all', { method: 'POST', body }));
     }
 }
 
 // ---- bulk deletes (dropdown)
 async function bulkDelete(body, description) {
-    if (!confirm(`Delete all ${description}? This cannot be undone.`)) return;
+    if (!confirm(`Delete all ${description} across the network, regardless of the current filters? This cannot be undone.`)) return;
     try {
         const result = await apiRequest('/api/monitoring/alerts/bulk-delete', { method: 'DELETE', body });
         showSuccess(result.message || 'Alerts deleted');

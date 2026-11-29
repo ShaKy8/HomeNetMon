@@ -1,5 +1,8 @@
+from collections import Counter
 from flask import Blueprint, request, jsonify
 from datetime import datetime, timedelta
+from sqlalchemy.orm import joinedload
+from services.device_counts import monitored_devices
 from services.security_scanner import security_scanner
 from models import db, Device, SecurityScan, SecurityEvent, Alert
 from api.rate_limited_endpoints import create_endpoint_limiter
@@ -36,31 +39,24 @@ def get_security_alerts():
     """Get recent security alerts"""
     try:
         hours = request.args.get('hours', default=24, type=int)
-        limit = request.args.get('limit', default=50, type=int)
-
-        # Cap limits
-        if hours > 720:
-            hours = 720
-        if limit > 100:
-            limit = 100
+        hours = max(1, min(720, hours))
+        limit = max(1, min(100, request.args.get('limit', default=50, type=int)))
 
         start_time = datetime.utcnow() - timedelta(hours=hours)
 
         # Query security alerts
-        alerts = db.session.query(Alert).filter(
-            Alert.alert_type.like('security_%'),
+        alerts = Alert.query.options(joinedload(Alert.device)).filter(
+            Alert.alert_type.startswith('security_', autoescape=True),
             Alert.created_at >= start_time
-        ).order_by(
-            Alert.created_at.desc()
-        ).limit(limit).all()
+        )
+        if request.args.get('status') == 'active':
+            alerts = alerts.filter(Alert.resolved.is_(False))
+        alerts = alerts.order_by(Alert.created_at.desc(), Alert.id.desc()).limit(limit).all()
 
         alerts_data = []
         for alert in alerts:
-            try:
-                metadata = json.loads(alert.metadata or '{}')
-            except:
-                metadata = {}
-
+            subtype = alert.alert_subtype or ''
+            port = subtype.removeprefix('port_')
             alert_data = {
                 'id': alert.id,
                 'device_id': alert.device_id,
@@ -68,10 +64,11 @@ def get_security_alerts():
                 'alert_type': alert.alert_type.replace('security_', ''),
                 'severity': alert.severity,
                 'message': alert.message,
-                'port': metadata.get('port'),
-                'service': metadata.get('service'),
-                'version': metadata.get('version'),
-                'risk_score': metadata.get('risk_score'),
+                'port': int(port) if subtype.startswith('port_') and port.isascii() and port.isdecimal() else None,
+                'service': None,
+                'version': None,
+                'risk_score': None,
+                'resolved': alert.resolved,
                 'created_at': alert.created_at.isoformat() + 'Z',
                 'acknowledged': alert.acknowledged,
                 'acknowledged_at': alert.acknowledged_at.isoformat() + 'Z' if alert.acknowledged_at else None
@@ -170,78 +167,87 @@ def get_device_ports(device_id):
 def get_network_security_overview():
     """Get network-wide security overview"""
     try:
-        hours = request.args.get('hours', default=24, type=int)
+        hours = max(1, min(720, request.args.get('hours', default=24, type=int)))
         start_time = datetime.utcnow() - timedelta(hours=hours)
+        devices = monitored_devices()
+        device_ids = [device.id for device in devices]
 
-        # Get all monitored devices
-        devices = Device.query.filter_by(is_monitored=True).all()
-        device_ids = [d.id for d in devices]
+        latest = db.session.query(
+            SecurityEvent.device_id, SecurityEvent.created_at, SecurityEvent.event_metadata,
+            db.func.row_number().over(
+                partition_by=SecurityEvent.device_id,
+                order_by=(SecurityEvent.created_at.desc(), SecurityEvent.id.desc())
+            ).label('rank'),
+        ).filter(SecurityEvent.event_type == 'scan_completed', SecurityEvent.device_id.in_(device_ids)).subquery()
+        observations = {event.device_id: event for event in db.session.query(
+            latest.c.device_id, latest.c.created_at, latest.c.event_metadata
+        ).filter(latest.c.rank == 1)}
 
-        # Batch fetch all security scans for all devices to prevent N+1 queries
-        from collections import defaultdict
-        all_scans = db.session.query(SecurityScan).filter(
-            SecurityScan.device_id.in_(device_ids),
-            SecurityScan.scanned_at >= start_time,
-            SecurityScan.state == 'open'
+        findings = db.session.query(Alert.device_id, Alert.severity, Alert.alert_type).filter(
+            Alert.alert_type.startswith('security_', autoescape=True),
+            Alert.resolved.is_(False), Alert.created_at >= start_time
         ).all()
-
-        # Group scans by device_id
-        scans_by_device = defaultdict(list)
-        for scan in all_scans:
-            scans_by_device[scan.device_id].append(scan)
-
+        last_scan = max((event.created_at for event in observations.values()), default=None)
         network_data = {
             'total_devices': len(devices),
             'scanned_devices': 0,
             'devices_with_open_ports': 0,
             'total_open_ports': 0,
-            'high_risk_devices': 0,
-            'devices': []
+            'high_risk_devices': len({row.device_id for row in findings if row.severity in ('high', 'critical')}),
+            'open_findings': len(findings),
+            'devices_with_findings': len({row.device_id for row in findings}),
+            'findings_by_type': dict(Counter(row.alert_type.removeprefix('security_') for row in findings)),
+            'findings_by_severity': dict(Counter(row.severity for row in findings)),
+            'last_completed_at': last_scan.isoformat() + 'Z' if last_scan else None,
+            'devices': [],
         }
-
-        for device in devices:
-            # Get scans for this device from pre-fetched data
-            scans = scans_by_device.get(device.id, [])
-
-            if scans:
+        for device in sorted(devices, key=lambda device: device.display_name.casefold()):
+            event = observations.get(device.id)
+            metadata = event.event_metadata if event else None
+            if isinstance(metadata, str):  # older completion records stored a JSON string in the JSON column
+                try:
+                    metadata = json.loads(metadata)
+                except ValueError:
+                    metadata = None
+            if not isinstance(metadata, dict):
+                metadata = {}
+            ports = metadata.get('open_ports')
+            if type(ports) is not int or ports < 0:
+                ports = None
+            risk = metadata.get('avg_risk_score')
+            if not isinstance(risk, (int, float)):
+                risk = None
+            services = metadata.get('services_found')
+            recent = event is not None and event.created_at >= start_time
+            if recent:
                 network_data['scanned_devices'] += 1
-
-                open_ports = len(scans)
-                if open_ports > 0:
+                if ports:
                     network_data['devices_with_open_ports'] += 1
-                    network_data['total_open_ports'] += open_ports
+                    network_data['total_open_ports'] += ports
 
-                # Calculate device risk
-                total_risk = sum(scan.risk_score for scan in scans)
-                avg_risk = total_risk / open_ports if open_ports > 0 else 0
-
-                if avg_risk >= 6:
-                    network_data['high_risk_devices'] += 1
-                    security_status = 'high'
-                elif avg_risk >= 4:
-                    security_status = 'medium'
-                else:
-                    security_status = 'low'
-
-                device_info = {
-                    'id': device.id,
-                    'name': device.display_name,
-                    'ip_address': device.ip_address,
-                    'open_ports': open_ports,
-                    'avg_risk_score': avg_risk,
-                    'security_status': security_status,
-                    'services': list(set(scan.service for scan in scans))
-                }
-                network_data['devices'].append(device_info)
+            network_data['devices'].append({
+                'id': device.id,
+                'name': device.display_name,
+                'ip_address': device.ip_address,
+                'open_ports': ports or 0,
+                'latest_open_ports': ports,
+                'avg_risk_score': risk or 0,
+                'security_status': ('unknown' if risk is None else 'high' if risk >= 6 else
+                                    'medium' if risk >= 4 else 'low'),
+                'services': services if isinstance(services, list) else [],
+                'coverage': 'recent' if recent else 'older' if event else 'missing',
+                'baseline': metadata.get('baseline'),
+                'last_scanned_at': event.created_at.isoformat() + 'Z' if event else None,
+            })
 
         return jsonify({
             'success': True,
             'network_overview': network_data,
-            'period_hours': hours
+            'period_hours': hours,
         })
-
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
 
 @security_bp.route('/run-scan', methods=['POST'])
 @create_endpoint_limiter('critical')
@@ -279,7 +285,7 @@ def get_scan_progress():
             if isinstance(start_time, str):
                 start_time = datetime.fromisoformat(start_time.replace('Z', '+00:00'))
 
-            if progress['status'] == 'running':
+            if progress['active']:
                 duration = (datetime.utcnow() - start_time).total_seconds()
             elif progress['end_time']:
                 end_time = progress['end_time']
@@ -289,6 +295,7 @@ def get_scan_progress():
             else:
                 duration = 0
 
+            progress['started_at'] = start_time.isoformat() + ('Z' if start_time.tzinfo is None else '')
             progress['duration_seconds'] = int(duration)
             progress['duration_formatted'] = f"{int(duration // 60)}m {int(duration % 60)}s"
 
@@ -332,7 +339,7 @@ def get_risk_assessment():
 
         # Get all security alerts in the time period
         security_alerts = db.session.query(Alert).filter(
-            Alert.alert_type.like('security_%'),
+            Alert.alert_type.startswith('security_', autoescape=True),
             Alert.created_at >= start_time
         ).all()
 

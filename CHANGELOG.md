@@ -4,6 +4,8 @@ All notable changes to HomeNetMon will be documented in this file.
 
 ## [Unreleased]
 
+## [2.11.0] - 2026-11-29
+
 ### Fixed
 - Manual discovery starts from the dashboard, shares one scan lock with scheduled discovery, and
   reports device-write failures instead of showing a successful scan.
@@ -12,6 +14,10 @@ All notable changes to HomeNetMon will be documented in this file.
 - History retention uses portable SQL so expired rows can be deleted on PostgreSQL.
 
 ### Changed
+- Added a dedicated Devices workspace, an activity view on device pages, and a compact Alerts inbox.
+- Redesigned Trends, the Network Map, Security, Settings and System with consistent navigation and data labels.
+- Reworked the Overview around network health, critical devices and actionable alerts. Discovery
+  reports the server phase and keeps the latest result through reloads and reconnects.
 - Backup schedules now name the full snapshots they create. Existing `--type incremental` jobs
   still run on their original schedule and now use the full backup path on both databases.
 - Monitoring batches skip old status lookups that were unused by the dashboard updates.

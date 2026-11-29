@@ -6,7 +6,9 @@
 // State Management
 let socket;
 let devicesData = [];
-let currentView = 'grid';
+const inventoryView = Boolean(document.getElementById('device-search'));
+let currentView = 'table';
+let matchingDevices = [];
 let advancedMode = false;
 let filters = {
     search: '',
@@ -14,34 +16,27 @@ let filters = {
     type: '',
     sortBy: 'name',
     group: '',
-    showArchived: false,  // devices unmonitored for staleness are hidden by default
+    monitoring: 'all',
     needsAttention: false // triage: unnamed or untyped devices, rendered with inline editors
 };
 const esc = (v) => (window.escapeHtml ? window.escapeHtml(v) : String(v == null ? '' : v));
 
 // Page Visibility API state
 let pollingInterval = null;
-let isPageVisible = true;
 
 // Initialize on DOM ready
 document.addEventListener('DOMContentLoaded', function() {
+    document.getElementById('refresh-all').addEventListener('click', reloadDashboard);
+    if (inventoryView) {
+        setupEventListeners();
+        if (localStorage.getItem('deviceView') === 'grid') switchToGridView();
+        if (localStorage.getItem('advancedMode') === 'true') toggleAdvancedPanel();
+    } else {
+        document.getElementById('scan-network').addEventListener('click', scanNetwork);
+        checkScanStatus();
+    }
+    reloadDashboard();
     initializeSocket();
-    loadDevices();
-    setupEventListeners();
-    checkScanStatus();
-
-    // Check for saved preferences
-    const savedView = localStorage.getItem('deviceView') || 'grid';
-    if (savedView === 'table') {
-        switchToTableView();
-    }
-
-    const savedAdvanced = localStorage.getItem('advancedMode') === 'true';
-    if (savedAdvanced) {
-        toggleAdvancedPanel();
-    }
-
-    // Set up polling with Page Visibility API
     startPolling();
     setupPageVisibilityHandling();
 });
@@ -52,7 +47,7 @@ function startPolling() {
         clearInterval(pollingInterval);
     }
     // Fallback refresh; live changes arrive over the WebSocket room subscribed below.
-    pollingInterval = setInterval(loadDevices, 120000);
+    pollingInterval = setInterval(reloadDashboard, 120000);
 }
 
 // Stop polling interval
@@ -67,13 +62,11 @@ function stopPolling() {
 function setupPageVisibilityHandling() {
     document.addEventListener('visibilitychange', function() {
         if (document.hidden) {
-            // Page is hidden - pause polling
-            isPageVisible = false;
             stopPolling();
+            clearTimeout(scanPollTimer);
         } else {
-            // Page is visible - resume polling and refresh immediately
-            isPageVisible = true;
-            loadDevices(); // Refresh data immediately when tab becomes visible
+            reloadDashboard();
+            if (!inventoryView) checkScanStatus();
             startPolling();
         }
     });
@@ -81,76 +74,33 @@ function setupPageVisibilityHandling() {
 
 // Socket.IO initialization
 function initializeSocket() {
-    socket = (typeof window.liveSocket === 'function' && window.liveSocket()) || io();
+    socket = typeof window.liveSocket === 'function' ? window.liveSocket() : null;
+    if (!socket) return;
 
-    // Server pushes go to rooms; nothing arrives until the page joins them.
-    const subscribe = () => socket.emit('subscribe_to_updates', { types: ['device_status', 'monitoring_summary', 'alerts'] });
+    const types = inventoryView ? ['device_status', 'monitoring_summary'] : ['monitoring_summary', 'alerts'];
+    const subscribe = () => socket.emit('subscribe_to_updates', { types });
     socket.on('connect', function() {
-        updateNetworkStatus(true);
         subscribe();
+        if (!inventoryView) checkScanStatus();
     });
-    if (socket.connected) { updateNetworkStatus(true); subscribe(); }
-
-    socket.on('disconnect', function() {
-        updateNetworkStatus(false);
-    });
-
-    // Scan progress events
-    socket.on('scan_started', function() {
-        if (!scanTimer) showScanProgress();
-        showNotification('Network scan started', 'info');
-    });
-
-    socket.on('scan_progress', function(data) {
-        if (data.progress >= 100) {
-            completeScanProgress(data.devices_found || 0, data.new_devices || 0);
-            return;
-        }
-
-        // Update real progress if available
-        if (data.progress !== undefined) {
-            window.updateRealScanProgress?.(data.progress);
-            scanProgressValue = data.progress;
-            document.getElementById('scan-progress-bar').style.width = data.progress + '%';
-            document.getElementById('scan-progress-percentage').textContent = Math.floor(data.progress) + '%';
-        }
-
-        if (data.phase) {
-            document.getElementById('scan-phase-text').textContent = data.phase;
-        }
-        if (data.stage) {  // Also support 'stage' as an alias
-            document.getElementById('scan-phase-text').textContent = data.stage;
-        }
-
-        if (data.devices_found !== undefined) {
-            document.getElementById('devices-found').textContent = data.devices_found.toString();
-        }
-        if (data.new_devices !== undefined) {
-            document.getElementById('new-devices').textContent = data.new_devices.toString();
-        }
-    });
-
-    socket.on('scan_completed', function(data) {
-        const devicesFound = data.devices_found || 0;
-        showNotification(`Scan completed: ${devicesFound} devices found`, 'success');
-    });
-
-    socket.on('scan_error', function(data) {
-        closeScanProgress();
-        hideScanStatus();
-        const btn = document.getElementById('scan-network');
-        btn.innerHTML = '<i class="bi bi-radar"></i> Scan Network';
-        btn.disabled = false;
-        showNotification(`Scan error: ${data.error || 'Unknown error'}`, 'error');
-    });
-
-    socket.on('wan_status', function(data) { applyWan(Object.assign({}, wanState || {}, {
-        status: data.status, gateway: { ip: data.gateway_ip, up: data.gateway_up, rtt_ms: data.gateway_rtt_ms },
-        internet: { target: data.target, up: data.internet_up, rtt_ms: data.target_rtt_ms }
-    })); });
-    socket.on('device_status_update', handleDeviceStatusUpdate);
+    if (socket.connected) subscribe();
     socket.on('monitoring_summary', handleMonitoringSummary);
-    socket.on('alert_update', debounce(loadDevices, 1500));
+    if (inventoryView) {
+        socket.on('device_status_update', handleDeviceStatusUpdate);
+        return;
+    }
+    socket.on('disconnect', checkScanStatus);
+
+    const refreshScan = debounce(checkScanStatus, 150);
+    for (const event of ['scan_started', 'scan_progress', 'scan_completed', 'scan_error']) {
+        socket.on(event, refreshScan);
+    }
+    socket.on('wan_status', data => applyWan({
+        status: data.status, last_check: data.last_check, check_interval: wanState?.check_interval,
+        gateway: {ip: data.gateway_ip, up: data.gateway_up},
+        internet: {target: data.target, up: data.internet_up},
+    }));
+    socket.on('alert_update', debounce(loadSummary, 1000));
 }
 
 // Translate the monitor's per-ping event into a partial device record.
@@ -164,11 +114,11 @@ function handleDeviceStatusUpdate(data) {
 
 // Event Listeners Setup
 function setupEventListeners() {
-    // Search with debounce for performance (300ms delay)
+    // Keep filtering snappy without rebuilding the inventory on every keystroke.
     const debouncedSearch = debounce(function(searchValue) {
         filters.search = searchValue.toLowerCase();
         filterAndDisplayDevices();
-    }, 300);
+    }, 150);
     document.getElementById('device-search').addEventListener('input', function(e) {
         debouncedSearch(e.target.value);
     });
@@ -178,8 +128,7 @@ function setupEventListeners() {
     document.getElementById('table-view').addEventListener('click', switchToTableView);
 
     // Action Buttons
-    document.getElementById('refresh-all').addEventListener('click', refreshAllDevices);
-    document.getElementById('scan-network').addEventListener('click', scanNetwork);
+    document.getElementById('ping-all').addEventListener('click', pingAllDevices);
     document.getElementById('toggle-advanced').addEventListener('click', toggleAdvancedPanel);
 
     // Advanced Filters
@@ -204,14 +153,10 @@ function setupEventListeners() {
             filterAndDisplayDevices();
         });
     }
-    const archivedToggle = document.getElementById('show-archived');
-    if (archivedToggle) {
-        archivedToggle.addEventListener('change', function(e) {
-            filters.showArchived = e.target.checked;
-            updateStats();
-            filterAndDisplayDevices();
-        });
-    }
+    document.getElementById('monitoring-scope').addEventListener('change', event => {
+        filters.monitoring = event.target.value;
+        filterAndDisplayDevices();
+    });
     const attentionToggle = document.getElementById('needs-attention');
     if (attentionToggle) {
         attentionToggle.addEventListener('change', function(e) {
@@ -227,8 +172,8 @@ function setupEventListeners() {
     }
 
     // Bulk Actions
-    document.getElementById('bulk-enable').addEventListener('click', bulkEnableMonitoring);
-    document.getElementById('bulk-disable').addEventListener('click', bulkDisableMonitoring);
+    document.getElementById('bulk-enable').addEventListener('click', () => updateMatchingMonitoring(true));
+    document.getElementById('bulk-disable').addEventListener('click', () => updateMatchingMonitoring(false));
 
     // Export
     document.getElementById('export-csv').addEventListener('click', exportToCSV);
@@ -299,29 +244,18 @@ function tagChips(device) {
 // Load devices from API
 async function loadDevices() {
     try {
-        const response = await fetch('/api/devices');
+        const response = await fetch('/api/devices', {cache: 'no-cache'});
 
         if (!response.ok) {
             throw new Error(`HTTP error! status: ${response.status}`);
         }
 
-        const text = await response.text();
-
-        let data;
-        try {
-            data = JSON.parse(text);
-        } catch (parseError) {
-            throw parseError;
-        }
-
+        const data = await response.json();
         devicesData = data.devices || [];
         refreshGroupOptions();
         updateTriageCount();
-        updateStats();
         filterAndDisplayDevices();
         document.getElementById('loading-devices').classList.add('hidden');
-        loadSummary();
-        loadWan();
     } catch (error) {
         const loading = document.getElementById('loading-devices');
         loading.textContent = 'Error loading devices: ' + error.message;
@@ -329,109 +263,175 @@ async function loadDevices() {
     }
 }
 
-// Hero statistics: counts come from /api/monitoring/summary (one definition shared with
-// the API and the analytics page); the average response time is computed from the grid.
-let latestSummary = null;
+let latestSummary;
+let wanState;
+let monitorStatus;
+let issueSignature;
 
 async function loadSummary() {
     try {
         const response = await fetch('/api/monitoring/summary');
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        if (!response.ok) throw new Error();
         applySummary(await response.json());
-    } catch (error) {
-        console.error('Summary unavailable:', error);
+    } catch {
+        applySummary(null);
     }
 }
 
 function applySummary(summary) {
-    if (!summary) return;
     latestSummary = summary;
-    const set = (id, value) => { const el = document.getElementById(id); if (el && value !== undefined) el.textContent = value; };
-    set('hero-devices-online', summary.devices_up);
-    set('hero-total-devices', summary.monitored_devices);
-    set('hero-alerts', summary.active_alerts);
-    if (summary.avg_response_time !== undefined) {
-        set('hero-response-time', summary.avg_response_time ? `${Math.round(summary.avg_response_time)} ms` : '-- ms');
-    }
-    const totalEl = document.getElementById('hero-total-devices');
-    if (totalEl && summary.total_devices !== undefined) {
-        totalEl.title = `${summary.total_devices} in inventory (incl. archived / out of range)`;
-    }
-    const statusElement = document.getElementById('hero-network-status');
-    if (statusElement && summary.monitored_devices !== undefined) {
-        const pct = summary.monitored_devices ? (summary.devices_up / summary.monitored_devices) * 100 : 0;
-        if (!summary.monitored_devices) {
-            statusElement.innerHTML = '<span class="status-dot status-warning"></span>No devices';
-        } else if (pct >= 90) {
-            statusElement.innerHTML = '<span class="status-dot status-up"></span>Healthy';
-        } else if (pct >= 70) {
-            statusElement.innerHTML = '<span class="status-dot status-warning"></span>Degraded';
-        } else {
-            statusElement.innerHTML = '<span class="status-dot status-down"></span>Critical';
+    if (summary) {
+        const average = summary.avg_response_time > 0 ? ` · ${Math.round(summary.avg_response_time)} ms avg` : '';
+        const inventory = document.getElementById('overview-inventory-summary');
+        if (inventory && (summary.avg_response_time !== undefined || !inventory.textContent)) {
+            inventory.textContent = `${summary.devices_up} online · ${summary.monitored_devices} monitored${average}`;
         }
     }
+    renderOverview();
 }
-
-let wanState = null;
 
 async function loadWan() {
     try {
-        const response = await fetch('/api/monitoring/wan?hours=24');
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const response = await fetch('/api/monitoring/wan?hours=1');
+        if (!response.ok) throw new Error();
         applyWan(await response.json());
-    } catch (error) {
-        console.error('WAN status unavailable:', error);
+    } catch {
+        applyWan(null);
     }
 }
 
 function applyWan(data) {
-    if (!data) return;
     wanState = data;
-    const el = document.getElementById('hero-internet');
-    const tile = document.getElementById('hero-internet-tile');
-    if (!el) return;
-    const status = data.status || 'unknown';
-    const internet = data.internet || {};
-    const gateway = data.gateway || {};
-    const rtt = internet.rtt_ms != null ? `${Math.round(internet.rtt_ms)} ms` : '';
-    const dot = status === 'up' ? 'status-up' : status === 'down' ? 'status-down' : status === 'degraded' ? 'status-warning' : 'status-unknown';
-    const label = status === 'up' ? `Up ${rtt}`.trim() : status === 'down' ? (gateway.up === false ? 'Gateway down' : 'Down') : status === 'degraded' ? 'Flaky' : '--';
-    el.innerHTML = `<span class="status-dot ${dot}"></span>${esc(label)}`;
-    if (tile) {
-        const avail = data.availability_pct != null ? `${data.availability_pct}% available over ${data.hours} h` : 'no checks yet';
-        tile.title = `Gateway ${esc(gateway.ip || '?')}: ${gateway.up ? 'up' : 'down'}; target ${esc(internet.target || '?')}: ${internet.up ? 'up' : 'down'}. ${avail}.`;
-    }
+    renderOverview();
 }
 
-function updateStats() {
-    const visible = filters.showArchived ? devicesData : devicesData.filter(d => d.is_monitored);
-    if (!latestSummary) {
-        // Until the summary arrives, show what the grid knows (the summary's average is the shared definition)
-        const avgResponse = visible
-            .filter(d => d.latest_response_time > 0)
-            .reduce((acc, d, _, arr) => acc + d.latest_response_time / arr.length, 0);
-        document.getElementById('hero-response-time').textContent =
-            avgResponse ? Math.round(avgResponse) + ' ms' : '-- ms';
-        document.getElementById('hero-devices-online').textContent = visible.filter(d => d.status === 'up').length;
-        document.getElementById('hero-total-devices').textContent = visible.length;
+async function loadMonitorHealth() {
+    try {
+        const response = await fetch('/api/system/health');
+        const data = await response.json();
+        if (![200, 503].includes(response.status) || !data.threads) throw new Error();
+        monitorStatus = { healthy: response.ok, checkedAt: new Date().toISOString() };
+    } catch {
+        monitorStatus = null;
     }
+    renderOverview();
+}
+
+function checkedTime(value) {
+    if (!value) return '';
+    const time = new Date(value);
+    return Number.isNaN(time.getTime()) ? '' : time.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+}
+
+function setSignal(id, label, tone, timeId, time) {
+    const signal = document.getElementById(id);
+    signal.textContent = label;
+    signal.dataset.tone = tone;
+    document.getElementById(timeId).textContent = time;
+}
+
+function renderOverview() {
+    if (inventoryView) return;
+    const checked = checkedTime(wanState?.last_check);
+    const wanTime = checked ? `Checked at ${checked}` : '';
+    const stale = checked && wanState.check_interval &&
+        Date.now() - Date.parse(wanState.last_check) > 3 * wanState.check_interval * 1000;
+    for (const [label, id, up] of [
+        ['Internet', 'hero-internet', wanState?.internet?.up],
+        ['Gateway', 'overview-gateway', wanState?.gateway?.up],
+    ]) {
+        const value = stale ? 'Check is stale' : up === true ? 'Reachable' : up === false ? 'Unreachable' :
+            wanState === undefined ? 'Checking…' : wanState === null ? 'Status unavailable' : 'No checks yet';
+        setSignal(id, value, stale || up === false ? 'attention' : up === true ? 'good' : '',
+            `overview-${label.toLowerCase()}-time`, wanTime);
+    }
+    const criticalTotal = latestSummary?.critical_devices;
+    const criticalUp = latestSummary?.critical_devices_up;
+    const criticalAsOf = checkedTime(latestSummary?.timestamp);
+    setSignal('overview-critical', criticalTotal ? `${criticalUp} of ${criticalTotal} online` :
+        criticalTotal === 0 ? 'None monitored' : latestSummary === undefined ? 'Checking…' : 'Status unavailable',
+        criticalTotal > 0 && criticalUp === criticalTotal ? 'good' : criticalTotal > criticalUp ? 'attention' : '',
+        'overview-critical-time', criticalAsOf ? `Reported at ${criticalAsOf}` : '');
+    const monitorTime = checkedTime(monitorStatus?.checkedAt);
+    setSignal('overview-monitor', monitorStatus ? (monitorStatus.healthy ? 'Healthy' : 'Degraded') :
+        monitorStatus === undefined ? 'Checking…' : 'Status unavailable',
+        monitorStatus?.healthy ? 'good' : monitorStatus ? 'attention' : '',
+        'overview-monitor-time', monitorTime ? `Checked at ${monitorTime}` : '');
+
+    const issues = [];
+    if (stale) {
+        issues.push(['Internet checks are stale', 'No recent result from the internet monitor.', '/about']);
+    } else if (wanState?.gateway?.up === false) {
+        issues.push(['Gateway is unreachable', 'The last local gateway check failed.',
+            '/alerts?alert_type=gateway_down']);
+    } else if (wanState?.internet?.up === false) {
+        issues.push(['Internet check failed', wanState.gateway?.up ? 'The local gateway still responds.' :
+            'The external check did not respond.', '/alerts?alert_type=wan_down']);
+    }
+    if (monitorStatus && !monitorStatus.healthy) {
+        issues.push(['Some background checks are stale', 'Review service health for the affected checks.', '/about']);
+    }
+    for (const device of latestSummary?.critical_attention?.slice(0, 3) || []) {
+        issues.push([device.name, device.last_seen ? `Critical device · last seen ${formatLastSeen(device.last_seen)}` :
+            'Critical device · no check received', `/device/${Number(device.id)}`]);
+    }
+    if (latestSummary?.active_alerts) {
+        const count = latestSummary.active_alerts;
+        issues.push([`${count} unresolved ${count === 1 ? 'alert' : 'alerts'}`, 'Review the alert inbox.', '/alerts']);
+    }
+
+    const list = document.getElementById('overview-issues');
+    const signature = JSON.stringify(issues);
+    if (signature !== issueSignature) {
+        issueSignature = signature;
+        const fragment = document.createDocumentFragment();
+        for (const [label, detail, href] of issues) {
+            const row = document.createElement('li');
+            const link = document.createElement('a');
+            link.href = href;
+            link.textContent = label;
+            const text = document.createElement('span');
+            text.className = 'overview-muted';
+            text.textContent = detail;
+            row.append(link, text);
+            fragment.append(row);
+        }
+        list.replaceChildren(fragment);
+    }
+    const headline = document.getElementById('overview-summary-line');
+    const empty = document.getElementById('overview-issues-empty');
+    empty.hidden = issues.length > 0;
+    const ready = [wanState, monitorStatus, latestSummary].every(value => value !== undefined);
+    const healthy = ready && monitorStatus?.healthy && wanState?.gateway?.up === true && wanState.internet?.up === true &&
+        criticalTotal === criticalUp && Number.isInteger(criticalTotal);
+    headline.textContent = issues.length ? 'Review the items that need attention.' :
+        healthy ? 'No issues need attention.' : ready ? 'Some checks are unavailable.' : 'Checking network health…';
+    empty.textContent = healthy ? 'Current checks have no unresolved findings.' :
+        ready ? 'An unavailable check can’t confirm the current state.' : 'Waiting for health checks.';
 }
 
 // Filter and display devices
 function filterAndDisplayDevices() {
-    let filtered = filters.showArchived ? [...devicesData] : devicesData.filter(d => d.is_monitored);
+    let filtered = [...devicesData];
+    if (filters.monitoring === 'monitored' || filters.monitoring === 'unmonitored') {
+        filtered = filtered.filter(device => device.is_monitored === (filters.monitoring === 'monitored'));
+    } else if (filters.monitoring === 'older') {
+        const days = Number(document.getElementById('monitoring-scope').dataset.staleDays);
+        const cutoff = Date.now() - days * 86400000;
+        filtered = filtered.filter(device => !device.is_monitored && device.last_seen && Date.parse(device.last_seen) < cutoff);
+    }
 
     // Apply search filter
     if (filters.search) {
         filtered = filtered.filter(device => {
             const name = (device.display_name || device.hostname || '').toLowerCase();
             const ip = (device.ip_address || '').toLowerCase();
-            const status = (device.status || '').toLowerCase();
+            const status = inventoryStatus(device);
             const tags = (Array.isArray(device.tags) ? device.tags : []).join(' ').toLowerCase();
             const notes = (device.notes || '').toLowerCase();
             return name.includes(filters.search) ||
                    ip.includes(filters.search) ||
-                   status.includes(filters.search) ||
+                   status.includes(filters.search) || deviceStatusLabels[status].toLowerCase().includes(filters.search) ||
                    tags.includes(filters.search) ||
                    notes.includes(filters.search);
         });
@@ -444,7 +444,7 @@ function filterAndDisplayDevices() {
 
     // Apply status filter
     if (filters.status) {
-        filtered = filtered.filter(device => device.status === filters.status);
+        filtered = filtered.filter(device => inventoryStatus(device) === filters.status);
     }
 
     // Triage: only devices that still need a name or a type
@@ -471,7 +471,7 @@ function filterAndDisplayDevices() {
     filtered.sort((a, b) => {
         switch(filters.sortBy) {
             case 'status':
-                return a.status.localeCompare(b.status);
+                return inventoryStatus(a).localeCompare(inventoryStatus(b));
             case 'response':
                 return (b.latest_response_time || 0) - (a.latest_response_time || 0);
             case 'lastseen':
@@ -484,6 +484,7 @@ function filterAndDisplayDevices() {
     });
 
     // Update device count
+    matchingDevices = filtered;
     document.getElementById('device-count').textContent = filtered.length;
 
     // Display based on current view
@@ -512,14 +513,14 @@ function needsAttention(device) {
 function updateTriageCount() {
     const badge = document.getElementById('needs-attention-count');
     if (!badge) return;
-    const count = devicesData.filter(d => d.is_monitored && needsAttention(d)).length;
+    const count = devicesData.filter(needsAttention).length;
     badge.textContent = count;
     badge.hidden = count === 0;
 }
 
 // Inline editors for the triage view: name, type, group, Save, Reclassify
 function createTriageRow(device) {
-    const statusClass = device.status || 'unknown';
+    const status = inventoryStatus(device);
     const types = Array.isArray(window.DEVICE_TYPES) ? window.DEVICE_TYPES : [['unknown', 'Unknown']];
     const current = device.device_type || 'unknown';
     const options = types.map(([value, label]) =>
@@ -527,7 +528,7 @@ function createTriageRow(device) {
     const identity = [device.vendor, device.mac_address].filter(Boolean).join(' · ');
     return `
         <tr data-device-id="${device.id}" class="triage-row">
-            <td><span class="status-dot status-${statusClass}"></span></td>
+            <td><span class="status-dot status-${status}" aria-hidden="true"></span> <span class="device-status-label">${deviceStatusLabels[status]}</span></td>
             <td>
                 <input type="text" class="form-control form-control-sm triage-name" maxlength="255"
                        value="${esc(device.custom_name || '')}" placeholder="${esc(device.hostname || device.ip_address || 'name')}">
@@ -605,8 +606,15 @@ function displayGridView(devices) {
 }
 
 // Create device card HTML
+const deviceStatusLabels = {up: 'Online', down: 'Offline', warning: 'Warning', unknown: 'Unknown', unmonitored: 'Not monitored'};
+
+function inventoryStatus(device) {
+    if (!device.is_monitored) return 'unmonitored';
+    return Object.hasOwn(deviceStatusLabels, device.status) ? device.status : 'unknown';
+}
+
 function createDeviceCard(device) {
-    const statusClass = device.status || 'unknown';
+    const statusClass = inventoryStatus(device);
     const name = device.display_name || device.hostname || 'Unknown Device';
     const lastSeen = formatLastSeen(device.last_seen);
     const responseTime = device.latest_response_time
@@ -614,18 +622,19 @@ function createDeviceCard(device) {
         : '--';
 
     return `
-        <div class="device-card" data-device-id="${device.id}" onclick="openDeviceDetails(${device.id})">
+        <a class="device-card" data-device-id="${device.id}" href="/device/${Number(device.id)}">
             <div class="device-name">
                 <span class="status-dot status-${statusClass}"></span>
                 ${esc(name)}${groupBadge(device)}
             </div>
             <div class="device-ip">${esc(device.ip_address)}</div>
+            <span class="device-status-label">${deviceStatusLabels[statusClass]}</span>
             ${tagChips(device)}
             <div class="device-stats">
                 <span><i class="bi bi-lightning"></i> ${responseTime}</span>
                 <span><i class="bi bi-clock"></i> ${lastSeen}</span>
             </div>
-        </div>
+        </a>
     `;
 }
 
@@ -643,7 +652,7 @@ function displayTableView(devices) {
 
 // Create device table row HTML
 function createDeviceRow(device) {
-    const statusClass = device.status || 'unknown';
+    const statusClass = inventoryStatus(device);
     const name = device.display_name || device.hostname || 'Unknown Device';
     const lastSeen = formatLastSeen(device.last_seen);
     const responseTime = device.latest_response_time
@@ -653,8 +662,8 @@ function createDeviceRow(device) {
 
     return `
         <tr data-device-id="${device.id}">
-            <td><span class="status-dot status-${statusClass}"></span></td>
-            <td>${esc(name)}${groupBadge(device)}</td>
+            <td><span class="status-dot status-${statusClass}" aria-hidden="true"></span> <span class="device-status-label">${deviceStatusLabels[statusClass]}</span></td>
+            <td><a href="/device/${Number(device.id)}">${esc(name)}</a>${groupBadge(device)}</td>
             <td style="font-family: monospace;">${esc(device.ip_address)}</td>
             <td>${responseTime}</td>
             <td>${lastSeen}</td>
@@ -664,13 +673,10 @@ function createDeviceRow(device) {
                 </span>
             </td>
             <td>
-                <button class="btn btn-sm btn-outline-light" onclick="openDeviceDetails(${device.id})">
-                    <i class="bi bi-eye"></i>
-                </button>
-                <button class="btn btn-sm btn-outline-light" onclick="toggleMonitoring(${device.id}, event)" title="${device.is_monitored ? 'Stop monitoring' : 'Start monitoring'}">
+                <button class="btn btn-sm btn-outline-secondary" onclick="toggleMonitoring(${device.id}, event)" aria-label="${device.is_monitored ? 'Stop monitoring' : 'Start monitoring'}">
                     <i class="bi bi-power"></i>
                 </button>
-                <button class="btn btn-sm ${device.alerts_on_down ? 'btn-outline-light' : 'btn-outline-secondary'}" onclick="toggleAlertOnDown(${device.id}, event)" title="${device.alerts_on_down ? 'Alerts when down (click to silence)' : 'No down alert (click to enable)'}">
+                <button class="btn btn-sm btn-outline-secondary" onclick="toggleAlertOnDown(${device.id}, event)" aria-label="${device.alerts_on_down ? 'Alerts when down (click to silence)' : 'No down alert (click to enable)'}">
                     <i class="bi ${device.alerts_on_down ? 'bi-bell' : 'bi-bell-slash'}"></i>
                 </button>
             </td>
@@ -696,7 +702,9 @@ function formatLastSeen(timestamp) {
 function switchToGridView() {
     currentView = 'grid';
     document.getElementById('grid-view').classList.add('active');
+    document.getElementById('grid-view').setAttribute('aria-pressed', 'true');
     document.getElementById('table-view').classList.remove('active');
+    document.getElementById('table-view').setAttribute('aria-pressed', 'false');
     document.getElementById('devices-grid-view').style.display = 'grid';
     document.getElementById('devices-grid-view').classList.remove('hidden');
     document.getElementById('devices-table-view').classList.add('hidden');
@@ -708,7 +716,9 @@ function switchToGridView() {
 function switchToTableView() {
     currentView = 'table';
     document.getElementById('table-view').classList.add('active');
+    document.getElementById('table-view').setAttribute('aria-pressed', 'true');
     document.getElementById('grid-view').classList.remove('active');
+    document.getElementById('grid-view').setAttribute('aria-pressed', 'false');
     document.getElementById('devices-table-view').style.display = 'block';
     document.getElementById('devices-table-view').classList.remove('hidden');
     document.getElementById('devices-grid-view').classList.add('hidden');
@@ -735,238 +745,133 @@ function toggleAdvancedPanel() {
 }
 
 // Action functions
-async function refreshAllDevices() {
-    const btn = document.getElementById('refresh-all');
-    btn.innerHTML = '<i class="bi bi-arrow-clockwise spinning"></i> Refreshing...';
-    btn.disabled = true;
-
+async function reloadDashboard() {
+    const button = document.getElementById('refresh-all');
+    if (button.disabled) return;
+    button.disabled = true;
     try {
-        await fetch('/api/devices/ping-all', {
-            method: 'POST'
-        });
-        setTimeout(loadDevices, 2000);
-    } catch (error) {
+        await Promise.allSettled(inventoryView ? [loadSummary(), loadDevices(), loadWan()] :
+            [loadSummary(), loadWan(), loadMonitorHealth()]);
     } finally {
-        btn.innerHTML = '<i class="bi bi-arrow-clockwise"></i> Refresh';
-        btn.disabled = false;
+        button.disabled = false;
     }
 }
 
-// Scan progress management
-let scanStartTime = null;
-let scanTimer = null;
-let scanHideTimer = null;
-let scanProgressValue = 0;
+async function pingAllDevices() {
+    const button = document.getElementById('ping-all');
+    button.disabled = true;
+    try {
+        const response = await fetch('/api/devices/ping-all', {method: 'POST'});
+        if (!response.ok) throw new Error();
+        showToast('Ping requested.', 'info');
+        setTimeout(reloadDashboard, 2000);
+    } catch {
+        showToast('Could not start pings.', 'error');
+    } finally {
+        button.disabled = false;
+    }
+}
+
+// Discovery state is reported by the scanner. Socket events prompt a refresh;
+// polling covers missed events, reloads, and browsers without a live connection.
+let scanStatusRequest = null;
+let scanPollTimer = null;
+let scanSnapshot = null;
+let scanStarting = false;
+let scanStatusAvailable = false;
+
+function elapsedScanTime(start, end) {
+    const seconds = Math.max(0, Math.floor((Date.parse(end) - Date.parse(start)) / 1000));
+    if (!Number.isFinite(seconds)) return '';
+    const minutes = Math.floor(seconds / 60);
+    return minutes ? `${minutes} min ${seconds % 60} sec` : `${seconds} sec`;
+}
+
+function renderDiscovery(body) {
+    const button = document.getElementById('scan-network');
+    if (body) {
+        scanSnapshot = body.scan || null;
+        scanStatusAvailable = true;
+    }
+    const status = scanSnapshot?.status;
+    button.disabled = scanStarting || !scanStatusAvailable || status === 'running';
+    button.textContent = scanStarting ? 'Starting…' : status === 'running' ? 'Discovery running' : 'Discover devices';
+    document.getElementById('scan-phase-text').textContent = scanSnapshot ? (
+        status === 'running' ? scanSnapshot.phase_label :
+            {completed: 'Discovery complete', partial: 'Partial discovery', failed: 'Discovery failed',
+                interrupted: 'Discovery interrupted'}[status] || 'Discovery status unavailable'
+    ) : scanStatusAvailable ? 'No discovery recorded yet' : 'Discovery status unavailable';
+
+    const duration = scanSnapshot && elapsedScanTime(scanSnapshot.started_at,
+        scanSnapshot.finished_at || body?.timestamp || scanSnapshot.updated_at);
+    document.getElementById('scan-duration').textContent = duration ?
+        `${status === 'running' ? 'Elapsed' : 'Duration'} · ${duration}` : '';
+    const lastUpdate = checkedTime(scanSnapshot?.updated_at);
+    const processing = status === 'running' && scanSnapshot.phase === 'process' && scanSnapshot.devices_found > 0 &&
+        Number.isInteger(scanSnapshot.devices_processed);
+    document.getElementById('scan-status').textContent = !scanStatusAvailable ?
+        'Unable to check for updates. Any result shown is the last known state.' : scanSnapshot?.message ||
+            (processing ? `${scanSnapshot.devices_processed} of ${scanSnapshot.devices_found} devices processed` :
+                lastUpdate ? `Last phase update at ${lastUpdate}` : '');
+    const showCounts = status === 'completed' || status === 'partial';
+    document.getElementById('scan-results').hidden = !showCounts;
+    if (showCounts) {
+        document.getElementById('devices-found').textContent = scanSnapshot.devices_found;
+        document.getElementById('new-devices').textContent = scanSnapshot.new_devices;
+    }
+}
+
+function checkScanStatus() {
+    clearTimeout(scanPollTimer);
+    if (scanStatusRequest) return scanStatusRequest;
+    scanStatusRequest = (async () => {
+        try {
+            const response = await fetch('/api/devices/scan-status', {cache: 'no-store'});
+            if (!response.ok) throw new Error();
+            const body = await response.json();
+            const previous = scanSnapshot;
+            renderDiscovery(body);
+            if (scanSnapshot && (!previous || previous.scan_id !== scanSnapshot.scan_id ||
+                previous.status !== scanSnapshot.status || previous.phase !== scanSnapshot.phase)) {
+                const text = document.getElementById('scan-phase-text').textContent;
+                document.getElementById('scan-announcement').textContent = text;
+                if (previous?.scan_id === scanSnapshot.scan_id && previous.status === 'running' &&
+                    ['completed', 'partial'].includes(scanSnapshot.status)) loadSummary();
+            }
+        } catch {
+            scanStatusAvailable = false;
+            renderDiscovery();
+        }
+    })().finally(() => {
+        scanStatusRequest = null;
+        if (!document.hidden) scanPollTimer = setTimeout(checkScanStatus, scanSnapshot?.status === 'running' ? 10000 : 30000);
+    });
+    return scanStatusRequest;
+}
 
 async function scanNetwork() {
-    const btn = document.getElementById('scan-network');
-
-    // Prevent multiple simultaneous scans
-    if (btn.disabled || window.scanProgressInterval) {
-        return;
-    }
-
-    // Socket events can finish a short scan before the POST response arrives.
-    showScanStatus();
-    showScanProgress();
-    btn.innerHTML = '<i class="bi bi-radar spinning"></i> Scanning...';
-    btn.disabled = true;
-    startProgressSimulation();
-
+    if (scanStarting || !scanStatusAvailable || scanSnapshot?.status === 'running') return;
+    scanStarting = true;
+    renderDiscovery();
     try {
-        // csrf-handler.js adds X-CSRF-Token to every unsafe fetch
         const response = await fetch('/api/devices/scan-now', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: '{}'
+            headers: {'Content-Type': 'application/json'},
+            body: '{}',
         });
-
-        const data = await response.json();
-
         if (response.status === 409) {
-            showNotification('Scan already in progress', 'warning');
-        } else if (!response.ok || !data.success) {
-            throw new Error(data.error || 'Failed to start scan');
+            showToast('Discovery is already running.', 'info');
+        } else if (!response.ok) {
+            const body = await response.json();
+            showToast(body.message || body.error || 'Could not start discovery.', 'error');
         }
-    } catch (error) {
-        showNotification(`Scan failed: ${error.message}`, 'error');
-        closeScanProgress();
-        hideScanStatus();
-        btn.innerHTML = '<i class="bi bi-radar"></i> Scan Network';
-        btn.disabled = false;
-    }
-}
-
-function showScanProgress() {
-    clearTimeout(scanHideTimer);
-    const container = document.getElementById('scan-progress-container');
-    container.classList.remove('hidden');
-
-    // Reset progress
-    scanProgressValue = 0;
-    scanStartTime = Date.now();
-    document.getElementById('scan-progress-bar').style.width = '0%';
-    document.getElementById('scan-progress-percentage').textContent = '0%';
-    document.getElementById('scan-phase-text').textContent = 'Initializing scan...';
-    document.getElementById('devices-found').textContent = '0';
-    document.getElementById('new-devices').textContent = '0';
-    document.getElementById('scan-duration').textContent = '0:00';
-    document.getElementById('eta-time').textContent = 'Calculating...';
-
-    // Start duration timer
-    if (scanTimer) clearInterval(scanTimer);
-    scanTimer = setInterval(updateScanDuration, 1000);
-}
-
-function startProgressSimulation() {
-    const phases = [
-        { at: 10, text: 'Checking network configuration...' },
-        { at: 20, text: 'Scanning ARP table...' },
-        { at: 40, text: 'Running network discovery (nmap)...' },
-        { at: 70, text: 'Processing discovered devices...' },
-        { at: 90, text: 'Updating database...' },
-        { at: 95, text: 'Finalizing results...' }
-    ];
-
-    let currentPhase = 0;
-    let lastRealProgress = 0;  // Track actual progress from WebSocket
-
-    // Timeout protection - fail after 3 minutes
-    const scanTimeout = setTimeout(() => {
-        closeScanProgress();
-        hideScanStatus();
-        const btn = document.getElementById('scan-network');
-        btn.innerHTML = '<i class="bi bi-radar"></i> Scan Network';
-        btn.disabled = false;
-        showNotification('Network scan timed out. Please try again.', 'error');
-    }, 180000); // 3 minutes
-
-    // Store timeout for cleanup
-    window.scanTimeout = scanTimeout;
-
-    const progressInterval = setInterval(() => {
-        // If we have real progress from WebSocket, use it
-        if (lastRealProgress > scanProgressValue) {
-            scanProgressValue = lastRealProgress;
-        }
-        // Otherwise simulate progress, but slower and don't cap at 95%
-        else if (scanProgressValue < 90) {
-            scanProgressValue += Math.random() * 2 + 0.5;
-            scanProgressValue = Math.min(scanProgressValue, 90);
-        }
-
-        // Update progress bar
-        document.getElementById('scan-progress-bar').style.width = scanProgressValue + '%';
-        document.getElementById('scan-progress-percentage').textContent = Math.floor(scanProgressValue) + '%';
-
-        // Update phase text
-        while (currentPhase < phases.length && scanProgressValue >= phases[currentPhase].at) {
-            document.getElementById('scan-phase-text').textContent = phases[currentPhase].text;
-            currentPhase++;
-        }
-
-        // Update ETA
-        const elapsed = (Date.now() - scanStartTime) / 1000;
-        const estimatedTotal = elapsed / (scanProgressValue / 100);
-        const remaining = Math.max(0, estimatedTotal - elapsed);
-        document.getElementById('eta-time').textContent = formatTime(remaining);
-    }, 500);
-
-    // Store interval for cleanup
-    window.scanProgressInterval = progressInterval;
-
-    // Store function to update from real progress
-    window.updateRealScanProgress = (progress) => {
-        lastRealProgress = progress;
-        scanProgressValue = progress;
-    };
-}
-
-function updateScanDuration() {
-    if (!scanStartTime) return;
-    const elapsed = Math.floor((Date.now() - scanStartTime) / 1000);
-    document.getElementById('scan-duration').textContent = formatTime(elapsed);
-}
-
-function formatTime(seconds) {
-    const mins = Math.floor(seconds / 60);
-    const secs = Math.floor(seconds % 60);
-    return `${mins}:${secs.toString().padStart(2, '0')}`;
-}
-
-function closeScanProgress() {
-    const container = document.getElementById('scan-progress-container');
-    container.classList.add('hidden');
-    clearScanTimers();
-}
-
-function clearScanTimers() {
-    clearInterval(scanTimer);
-    clearInterval(window.scanProgressInterval);
-    clearTimeout(window.scanTimeout);
-    clearTimeout(scanHideTimer);
-    scanTimer = null;
-    window.scanProgressInterval = null;
-    window.scanTimeout = null;
-    scanHideTimer = null;
-}
-
-function completeScanProgress(devicesFound = 0, newDevices = 0) {
-    // Update to 100%
-    scanProgressValue = 100;
-    document.getElementById('scan-progress-bar').style.width = '100%';
-    document.getElementById('scan-progress-percentage').textContent = '100%';
-    document.getElementById('scan-phase-text').textContent = 'Scan completed successfully!';
-    document.getElementById('devices-found').textContent = devicesFound.toString();
-    document.getElementById('new-devices').textContent = newDevices.toString();
-    document.getElementById('eta-time').textContent = 'Complete';
-
-    // Hide scan status indicator
-    hideScanStatus();
-
-    // Re-enable scan button
-    const btn = document.getElementById('scan-network');
-    btn.innerHTML = '<i class="bi bi-radar"></i> Scan Network';
-    btn.disabled = false;
-
-    clearScanTimers();
-    scanHideTimer = setTimeout(closeScanProgress, 5000);
-
-    // Reload devices
-    loadDevices();
-}
-
-function showNotification(message, type = 'info') {
-    showToast(message, type);   // shared implementation in ui-feedback.js
-}
-
-// Scan status indicator functions
-function showScanStatus() {
-    const statusElement = document.getElementById('scan-status');
-    if (statusElement) {
-        statusElement.classList.remove('hidden');
-        statusElement.style.display = 'flex';
-    }
-}
-
-function hideScanStatus() {
-    const statusElement = document.getElementById('scan-status');
-    if (statusElement) {
-        statusElement.classList.add('hidden');
-    }
-}
-
-// Check if a scan is currently in progress
-async function checkScanStatus() {
-    try {
-        const response = await fetch('/api/devices/scan-status');
-        if (response.ok) {
-            const data = await response.json();
-            if (data.scan_in_progress) {
-                showScanStatus();
-            }
-        }
-    } catch (error) {
+    } catch {
+        showToast('Could not confirm the request. Checking whether discovery started.', 'warning');
+    } finally {
+        // A pre-existing GET might have started before the POST was accepted.
+        await scanStatusRequest;
+        scanStarting = false;
+        await checkScanStatus();
     }
 }
 
@@ -1008,7 +913,7 @@ async function toggleAlertOnDown(deviceId, ev) {
 
 // Bulk operations: one request for all devices, one reload
 async function setMonitoring(deviceIds, isMonitored) {
-    if (!deviceIds.length) return;
+    if (!deviceIds.length) return true;
     try {
         const response = await fetch('/api/devices/bulk-update', {
             method: 'POST',
@@ -1016,19 +921,23 @@ async function setMonitoring(deviceIds, isMonitored) {
             body: JSON.stringify({ device_ids: deviceIds, is_monitored: isMonitored })
         });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        showSuccess(`${isMonitored ? 'Enabled' : 'Disabled'} monitoring for ${deviceIds.length} device(s)`);
+        const result = await response.json();
+        showSuccess(result.message || `${isMonitored ? 'Enabled' : 'Disabled'} monitoring for ${deviceIds.length} devices`);
+        return true;
     } catch (error) {
         showError(`Bulk update failed: ${error.message}`);
+        return false;
+    } finally {
+        await loadDevices();
     }
-    await loadDevices();
 }
 
-async function bulkEnableMonitoring() {
-    await setMonitoring(devicesData.filter(d => !d.is_monitored).map(d => d.id), true);
-}
-
-async function bulkDisableMonitoring() {
-    await setMonitoring(devicesData.filter(d => d.is_monitored).map(d => d.id), false);
+async function updateMatchingMonitoring(enabled) {
+    const ids = matchingDevices.filter(device => device.is_monitored !== enabled).map(device => device.id);
+    if (!ids.length) return;
+    if (confirm(`${enabled ? 'Enable' : 'Disable'} monitoring for ${ids.length} ${ids.length === 1 ? 'device' : 'devices'} matching these filters?`)) {
+        await setMonitoring(ids, enabled);
+    }
 }
 
 // Apply monitoring preset
@@ -1054,8 +963,11 @@ async function applyMonitoringPreset(preset) {
     }
 
     const keep = new Set(devicesToEnable.map(d => d.id));
-    await setMonitoring(devicesData.filter(d => d.is_monitored && !keep.has(d.id)).map(d => d.id), false);
-    await setMonitoring(devicesData.filter(d => keep.has(d.id) && !d.is_monitored).map(d => d.id), true);
+    const enable = devicesData.filter(d => keep.has(d.id) && !d.is_monitored).map(d => d.id);
+    const disable = devicesData.filter(d => d.is_monitored && !keep.has(d.id)).map(d => d.id);
+    if (!enable.length && !disable.length) return;
+    if (!confirm(`Apply this preset to all devices? Enable ${enable.length}, disable ${disable.length}.`)) return;
+    if (await setMonitoring(enable, true)) await setMonitoring(disable, false);
 }
 
 // Export to CSV
@@ -1088,29 +1000,31 @@ function handleDeviceUpdate(data) {
     const prev = devicesData[index];
     const next = { ...prev, ...data };
     devicesData[index] = next;
-    updateStats();
 
     // A full re-render is only needed when list membership or sort order could change.
-    const statusChanged = prev.status !== next.status;
+    const statusChanged = inventoryStatus(prev) !== inventoryStatus(next);
     const responseChanged = prev.latest_response_time !== next.latest_response_time;
     const lastSeenChanged = prev.last_seen !== next.last_seen;
     const needsResort =
         (filters.sortBy === 'status' && statusChanged) ||
         (filters.sortBy === 'response' && responseChanged) ||
         (filters.sortBy === 'lastseen' && lastSeenChanged);
-    const filterMembershipChanged = statusChanged && !!filters.status;
+    const filterMembershipChanged = (statusChanged && !!(filters.status || filters.search)) ||
+        prev.is_monitored !== next.is_monitored || (lastSeenChanged && filters.monitoring === 'older');
 
     if (needsResort || filterMembershipChanged) {
         filterAndDisplayDevices();
         return;
     }
 
+    const match = matchingDevices.indexOf(prev);
+    if (match !== -1) matchingDevices[match] = next;
     updateDeviceCardInPlace(next);
 }
 
 // Patch a single card/row in place without rebuilding the grid.
 function updateDeviceCardInPlace(device) {
-    const statusClass = device.status || 'unknown';
+    const statusClass = inventoryStatus(device);
     const responseTime = device.latest_response_time != null
         ? `${Math.round(device.latest_response_time)}ms`
         : '--';
@@ -1120,6 +1034,7 @@ function updateDeviceCardInPlace(device) {
     if (card) {
         const dot = card.querySelector('.status-dot');
         if (dot) dot.className = `status-dot status-${statusClass}`;
+        card.querySelector('.device-status-label').textContent = deviceStatusLabels[statusClass];
         const stats = card.querySelectorAll('.device-stats span');
         if (stats[0]) stats[0].innerHTML = `<i class="bi bi-lightning"></i> ${responseTime}`;
         if (stats[1]) stats[1].innerHTML = `<i class="bi bi-clock"></i> ${lastSeen}`;
@@ -1130,6 +1045,12 @@ function updateDeviceCardInPlace(device) {
         const cells = row.querySelectorAll('td');
         const dot = cells[0] && cells[0].querySelector('.status-dot');
         if (dot) dot.className = `status-dot status-${statusClass}`;
+        const label = cells[0]?.querySelector('.device-status-label');
+        if (label) label.textContent = deviceStatusLabels[statusClass];
+        if (filters.needsAttention) {
+            if (cells[5]) cells[5].textContent = lastSeen;
+            return;
+        }
         if (cells[3]) cells[3].textContent = responseTime;
         if (cells[4]) cells[4].textContent = lastSeen;
     }
@@ -1138,9 +1059,4 @@ function updateDeviceCardInPlace(device) {
 function handleMonitoringSummary(data) {
     // Server push carries the same keys as /api/monitoring/summary
     applySummary(data);
-}
-
-function updateNetworkStatus(connected) {
-    // Socket connectivity belongs to the navbar badge, not the network-health tile
-    if (typeof updateConnectionStatus === 'function') updateConnectionStatus(connected);
 }

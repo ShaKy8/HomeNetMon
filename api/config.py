@@ -24,6 +24,10 @@ def _set(key, value, description=None):
     return service.set_configuration(key, value, description, user='settings_ui')
 
 
+def _setting_error(message, updated_fields, field=None, status=400):
+    return jsonify({'error': message, 'field': field, 'updated_fields': updated_fields}), status
+
+
 @config_bp.route('', methods=['GET'])
 @create_endpoint_limiter('relaxed')
 @handle_errors()
@@ -46,6 +50,7 @@ def get_configuration():
             'ping_timeout': Config.PING_TIMEOUT,
             'max_workers': Config.MAX_WORKERS,
             'data_retention_days': Config.DATA_RETENTION_DAYS,
+            'stale_device_days': Config.STALE_DEVICE_DAYS,
             'host': Config.HOST,
             'port': Config.PORT,
             'debug': Config.DEBUG
@@ -156,99 +161,108 @@ def get_network_config():
 @create_endpoint_limiter('strict')
 def update_network_config():
     """Update network configuration"""
+    updated_fields = []
+    field = None
     try:
         data = request.get_json()
 
         if not data:
-            return jsonify({'error': 'No data provided'}), 400
+            return _setting_error('No data provided', updated_fields, field)
 
         # Validate and update each field
-        updated_fields = []
 
         if 'network_range' in data:
+            field = 'network_range'
             # Basic validation for network range (CIDR notation)
             import ipaddress
             try:
                 ipaddress.ip_network(data['network_range'], strict=False)
                 ok, msg = _set('network_range', data['network_range'], 'Network range to monitor')
                 if not ok:
-                    return jsonify({'error': msg}), 400
+                    return _setting_error(msg, updated_fields, field)
                 updated_fields.append('network_range')
             except ValueError:
-                return jsonify({'error': 'Invalid network range format'}), 400
+                return _setting_error('Invalid network range format', updated_fields, field)
 
         if 'ping_interval' in data:
+            field = 'ping_interval'
             try:
                 value = int(data['ping_interval'])
                 if 30 <= value <= 3600:
                     ok, msg = _set('ping_interval', str(value), 'Ping interval in seconds')
                     if not ok:
-                        return jsonify({'error': msg}), 400
+                        return _setting_error(msg, updated_fields, field)
                     updated_fields.append('ping_interval')
                 else:
-                    return jsonify({'error': 'Ping interval must be between 30 and 3600 seconds'}), 400
+                    return _setting_error('Ping interval must be between 30 and 3600 seconds', updated_fields, field)
             except ValueError:
-                return jsonify({'error': 'Ping interval must be a number'}), 400
+                return _setting_error('Ping interval must be a number', updated_fields, field)
 
         if 'scan_interval' in data:
+            field = 'scan_interval'
             try:
                 value = int(data['scan_interval'])
                 if 300 <= value <= 604800:
                     ok, msg = _set('scan_interval', str(value), 'Network scan interval in seconds')
                     if not ok:
-                        return jsonify({'error': msg}), 400
+                        return _setting_error(msg, updated_fields, field)
                     updated_fields.append('scan_interval')
                 else:
-                    return jsonify({'error': 'Scan interval must be between 300 seconds and 7 days'}), 400
+                    return _setting_error('Scan interval must be between 300 seconds and 7 days', updated_fields, field)
             except ValueError:
-                return jsonify({'error': 'Scan interval must be a number'}), 400
+                return _setting_error('Scan interval must be a number', updated_fields, field)
 
         if 'ping_timeout' in data:
+            field = 'ping_timeout'
             try:
                 value = float(data['ping_timeout'])
                 if 1.0 <= value <= 10.0:
                     ok, msg = _set('ping_timeout', str(value), 'Ping timeout in seconds')
                     if not ok:
-                        return jsonify({'error': msg}), 400
+                        return _setting_error(msg, updated_fields, field)
                     updated_fields.append('ping_timeout')
                 else:
-                    return jsonify({'error': 'Ping timeout must be between 1.0 and 10.0 seconds'}), 400
+                    return _setting_error('Ping timeout must be between 1.0 and 10.0 seconds', updated_fields, field)
             except ValueError:
-                return jsonify({'error': 'Ping timeout must be a number'}), 400
+                return _setting_error('Ping timeout must be a number', updated_fields, field)
 
         if 'max_workers' in data:
+            field = 'max_workers'
             try:
                 value = int(data['max_workers'])
                 if 1 <= value <= 100:
                     ok, msg = _set('max_workers', str(value), 'Maximum worker threads for monitoring')
                     if not ok:
-                        return jsonify({'error': msg}), 400
+                        return _setting_error(msg, updated_fields, field)
                     updated_fields.append('max_workers')
                 else:
-                    return jsonify({'error': 'Max workers must be between 1 and 100'}), 400
+                    return _setting_error('Max workers must be between 1 and 100', updated_fields, field)
             except ValueError:
-                return jsonify({'error': 'Max workers must be a number'}), 400
+                return _setting_error('Max workers must be a number', updated_fields, field)
 
         for key in ('wan_check_target', 'wan_check_interval', 'wan_down_after_checks', 'wan_gateway_ip'):
             if key in data:
+                field = key
                 ok, msg = _set(key, str(data[key]).strip(), f'WAN monitor setting {key}')
                 if not ok:
-                    return jsonify({'error': msg}), 400
+                    return _setting_error(msg, updated_fields, field)
                 updated_fields.append(key)
 
         for key, label in (('data_retention_days', 'Days of monitoring history to keep'),
                            ('stale_device_days', 'Days unseen before a device is archived')):
             if key in data:
+                field = key
                 try:
                     value = int(data[key])
                 except (TypeError, ValueError):
-                    return jsonify({'error': f'{key} must be a number'}), 400
+                    return _setting_error(f'{key} must be a number', updated_fields, field)
                 ok, msg = _set(key, str(value), label)   # range enforced by the configuration service
                 if not ok:
-                    return jsonify({'error': msg}), 400
+                    return _setting_error(msg, updated_fields, field)
                 updated_fields.append(key)
 
         if 'scan_excluded_ips' in data:
+            field = 'scan_excluded_ips'
             # Basic validation for IP addresses
             excluded_ips = data['scan_excluded_ips'].strip()
             if excluded_ips:
@@ -262,15 +276,15 @@ def update_network_config():
 
                     ok, msg = _set('scan_excluded_ips', excluded_ips, 'IP addresses to exclude from network discovery scans')
                     if not ok:
-                        return jsonify({'error': msg}), 400
+                        return _setting_error(msg, updated_fields, field)
                     updated_fields.append('scan_excluded_ips')
                 except ValueError as e:
-                    return jsonify({'error': f'Invalid IP address in exclusion list: {str(e)}'}), 400
+                    return _setting_error(f'Invalid IP address in exclusion list: {str(e)}', updated_fields, field)
             else:
                 # Empty value is valid (clears exclusions)
                 ok, msg = _set('scan_excluded_ips', '', 'IP addresses to exclude from network discovery scans')
                 if not ok:
-                    return jsonify({'error': msg}), 400
+                    return _setting_error(msg, updated_fields, field)
                 updated_fields.append('scan_excluded_ips')
 
         return jsonify({
@@ -279,7 +293,7 @@ def update_network_config():
         })
 
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        return _setting_error(str(e), updated_fields, status=500)
 
 @config_bp.route('/alerts', methods=['GET'])
 @create_endpoint_limiter('relaxed')
@@ -321,134 +335,152 @@ def get_alert_config():
 @create_endpoint_limiter('strict')
 def update_alert_config():
     """Update alert configuration"""
+    updated_fields = []
+    field = None
     try:
         data = request.get_json()
 
         if not data:
-            return jsonify({'error': 'No data provided'}), 400
+            return _setting_error('No data provided', updated_fields, field)
 
-        updated_fields = []
 
         if 'email_enabled' in data:
+            field = 'email_enabled'
             ok, msg = _set('alert_email_enabled', str(data['email_enabled']).lower(), 'Enable email alerts')
             if not ok:
-                return jsonify({'error': msg}), 400
+                return _setting_error(msg, updated_fields, field)
             updated_fields.append('email_enabled')
 
         if 'webhook_enabled' in data:
+            field = 'webhook_enabled'
             ok, msg = _set('alert_webhook_enabled', str(data['webhook_enabled']).lower(), 'Enable webhook alerts')
             if not ok:
-                return jsonify({'error': msg}), 400
+                return _setting_error(msg, updated_fields, field)
             updated_fields.append('webhook_enabled')
 
         if 'push_enabled' in data:
+            field = 'push_enabled'
             ok, msg = _set('push_notifications_enabled', str(data['push_enabled']).lower(), 'Enable push notifications')
             if not ok:
-                return jsonify({'error': msg}), 400
+                return _setting_error(msg, updated_fields, field)
             updated_fields.append('push_enabled')
 
         if 'ntfy_topic' in data:
+            field = 'ntfy_topic'
             ok, msg = _set('ntfy_topic', data['ntfy_topic'], 'Ntfy topic name')
             if not ok:
-                return jsonify({'error': msg}), 400
+                return _setting_error(msg, updated_fields, field)
             updated_fields.append('ntfy_topic')
 
         if 'ntfy_server' in data:
+            field = 'ntfy_server'
             ok, msg = _set('ntfy_server', data['ntfy_server'], 'Ntfy server URL')
             if not ok:
-                return jsonify({'error': msg}), 400
+                return _setting_error(msg, updated_fields, field)
             updated_fields.append('ntfy_server')
 
         if 'email_from' in data:
+            field = 'email_from'
             ok, msg = _set('alert_from_email', data['email_from'], 'From email address for alerts')
             if not ok:
-                return jsonify({'error': msg}), 400
+                return _setting_error(msg, updated_fields, field)
             updated_fields.append('email_from')
 
         if 'email_to' in data:
+            field = 'email_to'
             ok, msg = _set('alert_to_emails', data['email_to'], 'To email addresses for alerts (comma separated)')
             if not ok:
-                return jsonify({'error': msg}), 400
+                return _setting_error(msg, updated_fields, field)
             updated_fields.append('email_to')
 
         if 'webhook_url' in data:
+            field = 'webhook_url'
             ok, msg = _set('alert_webhook_url', data['webhook_url'], 'Webhook URL for alerts')
             if not ok:
-                return jsonify({'error': msg}), 400
+                return _setting_error(msg, updated_fields, field)
             updated_fields.append('webhook_url')
 
         if 'discord_enabled' in data:
+            field = 'discord_enabled'
             ok, msg = _set('alert_discord_enabled', str(data['discord_enabled']).lower(), 'Enable Discord alerts')
             if not ok:
-                return jsonify({'error': msg}), 400
+                return _setting_error(msg, updated_fields, field)
             updated_fields.append('discord_enabled')
 
         if 'discord_webhook_url' in data:
+            field = 'discord_webhook_url'
             ok, msg = _set('discord_webhook_url', data['discord_webhook_url'], 'Discord webhook URL for alerts')
             if not ok:
-                return jsonify({'error': msg}), 400
+                return _setting_error(msg, updated_fields, field)
             updated_fields.append('discord_webhook_url')
 
         if 'device_down_threshold' in data:
+            field = 'device_down_threshold'
             try:
                 value = int(data['device_down_threshold'])
                 if 1 <= value <= 1440:
                     ok, msg = _set('device_down_threshold_minutes', str(value), 'Minutes before device down alert')
                     if not ok:
-                        return jsonify({'error': msg}), 400
+                        return _setting_error(msg, updated_fields, field)
                     updated_fields.append('device_down_threshold')
                 else:
-                    return jsonify({'error': 'Device down threshold must be between 1 and 1440 minutes'}), 400
+                    return _setting_error('Device down threshold must be between 1 and 1440 minutes', updated_fields, field)
             except ValueError:
-                return jsonify({'error': 'Device down threshold must be a number'}), 400
+                return _setting_error('Device down threshold must be a number', updated_fields, field)
 
         if 'high_latency_threshold' in data:
+            field = 'high_latency_threshold'
             try:
                 value = int(data['high_latency_threshold'])
                 if 100 <= value <= 10000:
                     ok, msg = _set('high_latency_threshold_ms', str(value), 'Milliseconds threshold for high latency alert')
                     if not ok:
-                        return jsonify({'error': msg}), 400
+                        return _setting_error(msg, updated_fields, field)
                     updated_fields.append('high_latency_threshold')
                 else:
-                    return jsonify({'error': 'High latency threshold must be between 100 and 10000 ms'}), 400
+                    return _setting_error('High latency threshold must be between 100 and 10000 ms', updated_fields, field)
             except ValueError:
-                return jsonify({'error': 'High latency threshold must be a number'}), 400
+                return _setting_error('High latency threshold must be a number', updated_fields, field)
 
         for key in NOTIFY_TYPE_KEYS:
             if key in data:
+                field = key
                 ok, msg = _set(key, str(data[key]).lower(), f'Notification policy: {key}')
                 if not ok:
-                    return jsonify({'error': msg}), 400
+                    return _setting_error(msg, updated_fields, field)
                 updated_fields.append(key)
 
         if 'notify_quiet_hours_start' in data or 'notify_quiet_hours_end' in data:
+            field = 'notify_quiet_hours_start'
             start = str(data.get('notify_quiet_hours_start',
                                  Configuration.get_value('notify_quiet_hours_start', '')) or '').strip()
             end = str(data.get('notify_quiet_hours_end',
                                Configuration.get_value('notify_quiet_hours_end', '')) or '').strip()
             if (start == '') != (end == ''):
-                return jsonify({'error': 'Quiet hours need both a start and an end hour (or neither)'}), 400
+                return _setting_error('Quiet hours need both a start and an end hour (or neither)', updated_fields, field)
             for key, value in (('notify_quiet_hours_start', start), ('notify_quiet_hours_end', end)):
+                field = key
                 ok, msg = _set(key, value, 'Quiet hours (local time, 0-23; blank = off)')
                 if not ok:
-                    return jsonify({'error': msg}), 400
+                    return _setting_error(msg, updated_fields, field)
                 updated_fields.append(key)
 
         for key, label in (('smtp_server', 'SMTP server host'), ('smtp_port', 'SMTP port'),
                            ('smtp_username', 'SMTP username'), ('smtp_password', 'SMTP password')):
             if key in data:
+                field = key
                 value = str(data[key] if data[key] is not None else '').strip()
                 if key == 'smtp_password' and value == '':
                     continue        # blank password field = keep the stored one
                 ok, msg = _set(key, value, label)
                 if not ok:
-                    return jsonify({'error': msg}), 400
+                    return _setting_error(msg, updated_fields, field)
                 updated_fields.append(key)
         if 'smtp_use_tls' in data:
+            field = 'smtp_use_tls'
             ok, msg = _set('smtp_use_tls', str(data['smtp_use_tls']).lower(), 'Use STARTTLS for SMTP')
             if not ok:
-                return jsonify({'error': msg}), 400
+                return _setting_error(msg, updated_fields, field)
             updated_fields.append('smtp_use_tls')
 
         return jsonify({
@@ -457,7 +489,7 @@ def update_alert_config():
         })
 
     except Exception as e:
-        return jsonify({'error': str(e)}), 500
+        return _setting_error(str(e), updated_fields, status=500)
 
 
 @config_bp.route('/test/email', methods=['POST'])

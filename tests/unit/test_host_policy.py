@@ -93,11 +93,11 @@ class TestOutboundTargets:
 
 class TestFrontendAndDocs:
 
-    def test_scan_error_text_is_escaped(self):
+    def test_scan_error_is_rendered_as_plain_text(self):
         from pathlib import Path
         src = (Path(__file__).resolve().parents[2] / 'static/js/security-page.js').read_text()
-        assert '${errorMessage}' not in src.replace('escapeHtml(errorMessage)', '') or 'escapeHtml(errorMessage)' in src
-        assert '>${escapeHtml(errorMessage)}<' in src
+        assert "byId('scan-details').textContent = progress.error_message" in src
+        assert "byId('scan-details').innerHTML" not in src
 
     def test_redoc_script_has_an_integrity_hash(self, client):
         html = client.get('/api/redoc').get_data(as_text=True)

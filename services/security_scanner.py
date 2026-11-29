@@ -69,25 +69,13 @@ class NetworkSecurityScanner:
         self.app = app
         self.running = False
         self._stop_event = threading.Event()
+        self._scan_guard = threading.Lock()
+        self._scan_cancel = threading.Event()
         self.scan_interval = Config.SECURITY_SCAN_INTERVAL  # seconds between sweeps; daily by default, nmap sweeps can unsettle IoT devices
         self.nm = nmap.PortScanner()
 
-        # Scan progress tracking
-        self.current_scan = {
-            'active': False,
-            'start_time': None,
-            'end_time': None,
-            'status': 'idle',  # idle, running, completed, failed
-            'progress': 0,
-            'total_devices': 0,
-            'devices_completed': 0,
-            'current_device': None,
-            'current_device_progress': 0,
-            'total_ports_scanned': 0,
-            'open_ports_found': 0,
-            'alerts_generated': 0,
-            'error_message': None
-        }
+        self.current_scan = {}
+        self._reset_scan_progress()
 
         # Security scanning configuration
         self.scan_config = {
@@ -218,39 +206,18 @@ class NetworkSecurityScanner:
         self._stop_event.set()
 
     def get_scan_progress(self):
-        """Get current scan progress"""
-        return dict(self.current_scan)
+        """Get current scan progress."""
+        progress = dict(self.current_scan)
+        if progress['status'] == 'running' and self._scan_cancel.is_set():
+            progress['status'] = 'stopping'
+        return progress
 
     def stop_current_scan(self):
-        """Stop the currently running security scan"""
-        if not self.current_scan['active']:
+        """Stop the sweep after the current device finishes."""
+        if self.current_scan['status'] != 'running':
             return {'success': False, 'error': 'No scan is currently running'}
-
-        try:
-            logger.info("Stopping current security scan...")
-
-            # Mark scan as stopped
-            self._update_scan_progress(
-                status='stopped',
-                end_time=datetime.utcnow(),
-                error_message='Scan stopped by user'
-            )
-
-            # Reset scan state after a brief delay to allow status to be read
-            import threading
-            def reset_after_delay():
-                import time
-                time.sleep(2)  # Give time for UI to read the 'stopped' status
-                self._reset_scan_progress()
-
-            threading.Thread(target=reset_after_delay, daemon=True).start()
-
-            logger.info("Security scan stopped successfully")
-            return {'success': True, 'message': 'Security scan stopped'}
-
-        except Exception as e:
-            logger.error(f"Error stopping security scan: {e}")
-            return {'success': False, 'error': str(e)}
+        self._scan_cancel.set()
+        return {'success': True, 'message': 'Stopping after the current device finishes'}
 
     def _reset_scan_progress(self):
         """Reset scan progress tracking"""
@@ -262,6 +229,10 @@ class NetworkSecurityScanner:
             'progress': 0,
             'total_devices': 0,
             'devices_completed': 0,
+            'devices_scanned': 0,
+            'devices_failed': 0,
+            'devices_skipped': 0,
+            'devices_excluded': 0,
             'current_device': None,
             'current_device_progress': 0,
             'total_ports_scanned': 0,
@@ -300,24 +271,24 @@ class NetworkSecurityScanner:
         except Exception as e:
             logger.warning(f"Could not apply security settings: {e}")
 
-    def run_security_scan(self):
-        """Run a complete security scan of the network"""
-        logger.info("Starting network security scan")
-
-        if not self.app:
-            logger.error("No Flask app context available")
-            self._update_scan_progress(status='failed', error_message='No Flask app context available')
-            return
-
-        # Reset and start progress tracking
+    def _reserve_scan(self):
+        if not self._scan_guard.acquire(blocking=False):
+            return False
+        self._scan_cancel.clear()
         self._reset_scan_progress()
-        self._update_scan_progress(
-            active=True,
-            status='running',
-            start_time=datetime.utcnow()
-        )
+        self._update_scan_progress(active=True, status='running', start_time=datetime.utcnow())
+        return True
 
+    def run_security_scan(self):
+        """Run a complete security scan of the network if the scanner is idle."""
+        if self._reserve_scan():
+            self._run_reserved_scan()
+
+    def _run_reserved_scan(self):
+        logger.info("Starting network security scan")
         try:
+            if not self.app:
+                raise RuntimeError('No Flask app context available')
             with self.app.app_context():
                 self.reload_config()
                 # Check if printer exclusion is enabled (default: true)
@@ -326,21 +297,25 @@ class NetworkSecurityScanner:
                 # The devices DeviceMonitor pings (monitored, with an address in range), minus printers
                 from services.device_counts import monitored_devices
                 devices = monitored_devices()
+                eligible_count = len(devices)
 
                 if exclude_printers:
                     devices = [d for d in devices if d.device_type != 'printer']
                     logger.info("Excluding printers from security scan")
                 total_devices = len(devices)
 
-                self._update_scan_progress(total_devices=total_devices)
+                self._update_scan_progress(total_devices=total_devices, devices_excluded=eligible_count - total_devices)
                 logger.info(f"Found {total_devices} devices to scan")
 
                 scan_results = []
                 security_alerts = []
-                completed_device_ids = []       # devices whose port scan completed, ports found or not
+                completed_device_ids = []
+                baseline_device_ids = []
+                completed_results = []
+                failed = skipped = 0
 
                 for i, device in enumerate(devices):
-                    if self._stop_event.is_set():
+                    if self._stop_event.is_set() or self._scan_cancel.is_set():
                         break
 
                     record_heartbeat('SecurityScanner')
@@ -358,8 +333,8 @@ class NetworkSecurityScanner:
 
                         outcome = {}
                         device_results = self.scan_device_ports(device, outcome)
-                        if self._stop_event.is_set():
-                            break        # its nmap may have been killed: no port list to close alerts with
+                        if self._stop_event.is_set() or self._scan_cancel.is_set():
+                            break
                         scan_results.extend(device_results)
 
                         # Update progress after port scan
@@ -373,8 +348,8 @@ class NetworkSecurityScanner:
                         # device's baseline: every open port would otherwise be a new service
                         completed = not outcome.get('failed') and not outcome.get('skipped')
                         baseline = completed and not self._completed_scan_since(device.id, self._comparison_cutoff())
-                        if completed:
-                            completed_device_ids.append(device.id)
+                        if completed and baseline:
+                            baseline_device_ids.append(device.id)
 
                         # Analyze results for security issues
                         device_alerts = self.analyze_security_results(device, device_results, baseline=baseline)
@@ -382,32 +357,37 @@ class NetworkSecurityScanner:
 
                         # Close alerts for ports that are no longer open, but only after a scan that completed:
                         # a failed one's empty or partial list says nothing about which ports are closed
-                        if outcome.get('failed'):
+                        if completed:
+                            completed_device_ids.append(device.id)
+                            completed_results.append((device, device_results))
+                        elif outcome.get('failed'):
+                            failed += 1
                             self._log_kept_port_alerts(device)
                         else:
-                            self.resolve_closed_port_alerts(device, device_results)
-
-                        # Mark device as completed
-                        self._update_scan_progress(
-                            devices_completed=i + 1,
-                            current_device_progress=100,
-                            alerts_generated=len(security_alerts)
-                        )
+                            skipped += 1
 
                     except Exception as e:
+                        failed += 1
                         logger.error(f"Error scanning device {device.id}: {e}")
-                        # Still mark as completed to continue with other devices
-                        self._update_scan_progress(devices_completed=i + 1)
 
-                if self._stop_event.is_set():
-                    # request_stop: the scan was cut short, so record nothing and close no alerts
-                    logger.info("Security scan interrupted by a stop: nothing recorded")
-                    self._update_scan_progress(active=False, status='stopped', end_time=datetime.utcnow())
+                    self._update_scan_progress(
+                        devices_completed=i + 1, devices_scanned=len(completed_device_ids),
+                        devices_failed=failed, devices_skipped=skipped, current_device_progress=0,
+                        alerts_generated=len(security_alerts)
+                    )
+
+                self._update_scan_progress(status='saving')
+                if self._stop_event.is_set() or self._scan_cancel.is_set():
+                    logger.info("Security scan interrupted by a stop: no scan results stored")
+                    self._update_scan_progress(status='stopped', end_time=datetime.utcnow())
                     return
 
-                # Store scan results
-                if scan_results or completed_device_ids:
-                    self.store_scan_results(scan_results, completed_device_ids)
+                if (scan_results or completed_device_ids) and self.store_scan_results(
+                    scan_results, completed_device_ids, baseline_device_ids
+                ) is False:
+                    raise RuntimeError('Could not store security scan results')
+                for device, results in completed_results:
+                    self.resolve_closed_port_alerts(device, results)
 
                 # Process security alerts
                 if security_alerts:
@@ -432,19 +412,21 @@ class NetworkSecurityScanner:
             self._update_scan_progress(
                 status='failed',
                 end_time=datetime.utcnow(),
-                error_message=str(e)
+                error_message='Scan results could not be saved. Check the service log for details.'
             )
+        finally:
+            self._update_scan_progress(active=False, current_device=None, current_device_progress=0)
+            self._scan_guard.release()
 
     def start_background_scan(self):
         """Start a background security scan"""
-        if self.current_scan['active']:
-            logger.warning("Security scan already in progress")
+        if not self._reserve_scan():
             return {'success': False, 'error': 'Scan already in progress'}
 
         try:
             # Start scan in background thread
             scan_thread = threading.Thread(
-                target=self.run_security_scan,
+                target=self._run_reserved_scan,
                 daemon=True,
                 name='BackgroundSecurityScan'
             )
@@ -455,7 +437,10 @@ class NetworkSecurityScanner:
 
         except Exception as e:
             logger.error(f"Failed to start background scan: {e}")
-            return {'success': False, 'error': str(e)}
+            self._update_scan_progress(active=False, status='failed', end_time=datetime.utcnow(),
+                                       error_message='Could not start the security scan.')
+            self._scan_guard.release()
+            return {'success': False, 'error': 'Could not start the security scan.'}
 
     def scan_device_ports(self, device: Device, outcome=None) -> List[PortScanResult]:
         """Enhanced port scanning with comprehensive service detection. When the scan does not complete (nmap fails,
@@ -827,9 +812,8 @@ class NetworkSecurityScanner:
             logger.error(f"Error getting previous scan results: {e}")
             return []
 
-    def store_scan_results(self, scan_results: List[PortScanResult], completed_device_ids=()):
-        """Store scan results in database, and a scan_completed event for each device scanned: those with results
-        and ``completed_device_ids``, whose scan completed with or without ports."""
+    def store_scan_results(self, scan_results: List[PortScanResult], completed_device_ids, baseline_device_ids=()):
+        """Store observations and completion evidence for devices whose scans finished."""
         try:
             from models import SecurityScan, SecurityEvent
 
@@ -857,16 +841,17 @@ class NetworkSecurityScanner:
                 db.session.add(security_scan)
 
             # Create a security event for the completed scan
-            device_ids = list(set(r.device_id for r in scan_results) | set(completed_device_ids))
-            for device_id in device_ids:
+            for device_id in completed_device_ids:
                 device_results = [r for r in scan_results if r.device_id == device_id]
-                open_ports = [r for r in device_results if r.state == 'open']
-
+                open_ports = {r.port: r.service for r in device_results if r.state == 'open'}
+                risk_sum = sum(self.calculate_risk_score(port, service) for port, service in open_ports.items())
                 event_metadata = {
                     'ports_scanned': len(device_results),
                     'open_ports': len(open_ports),
-                    'services_found': list(set(r.service for r in open_ports)),
-                    'scan_duration': 'unknown'  # Could be enhanced with timing
+                    'services_found': sorted({s for s in open_ports.values() if s}),
+                    'scan_duration': 'unknown',
+                    'baseline': device_id in baseline_device_ids,
+                    'avg_risk_score': risk_sum / len(open_ports) if open_ports else 0,
                 }
 
                 security_event = SecurityEvent(
@@ -882,10 +867,12 @@ class NetworkSecurityScanner:
 
             db.session.commit()
             logger.info("Security scan results stored successfully")
+            return True
 
         except Exception as e:
             logger.error(f"Error storing scan results: {e}")
             db.session.rollback()
+            return False
 
     def process_security_alerts(self, security_alerts: List[SecurityAlert]):
         """Process detected security alerts"""
@@ -946,23 +933,24 @@ class NetworkSecurityScanner:
     def get_security_summary(self, hours: int = 24) -> Dict:
         """Security alert statistics for the security page."""
         try:
-            from models import SecurityScan
+            from models import SecurityEvent
 
             start_time = datetime.utcnow() - timedelta(hours=hours)
-            security_alerts = db.session.query(Alert).filter(
-                and_(Alert.alert_type.like('security_%'), Alert.created_at >= start_time)
+            security_alerts = Alert.query.filter(
+                Alert.alert_type.startswith('security_', autoescape=True), Alert.created_at >= start_time
             ).all()
-
-            recent_scans = db.session.query(db.func.count(db.distinct(
-                db.func.date(SecurityScan.scanned_at)
-            ))).filter(SecurityScan.scanned_at >= start_time).scalar() or 0
+            completions = db.session.query(
+                db.func.count(db.distinct(db.func.date(SecurityEvent.created_at))),
+                db.func.count(db.distinct(SecurityEvent.device_id)),
+            ).filter(SecurityEvent.event_type == 'scan_completed', SecurityEvent.created_at >= start_time).one()
+            recent_scans, scanned_devices = completions
 
             summary = {
                 'total_alerts': len(security_alerts),
                 'by_severity': {'low': 0, 'medium': 0, 'high': 0, 'critical': 0},
                 'by_type': {},
                 'recent_scans': recent_scans,
-                'devices_scanned': len(set(alert.device_id for alert in security_alerts)),
+                'devices_scanned': scanned_devices,
             }
             for alert in security_alerts:
                 summary['by_severity'][alert.severity] = summary['by_severity'].get(alert.severity, 0) + 1
@@ -977,6 +965,8 @@ class NetworkSecurityScanner:
 
     def manual_scan_device(self, device_id: int) -> Dict:
         """Port-scan one device now and raise alerts for anything new or suspicious."""
+        if not self._scan_guard.acquire(blocking=False):
+            return {'success': False, 'error': 'Another security scan is already in progress.'}
         try:
             with self.app.app_context():
                 device = Device.query.get(device_id)
@@ -984,11 +974,17 @@ class NetworkSecurityScanner:
                     return {'error': 'Device not found'}
 
                 logger.info(f"Manual security scan requested for {device.display_name}")
-                scan_results = self.scan_device_ports(device)
-                security_alerts = self.analyze_security_results(device, scan_results)
+                outcome = {}
+                scan_results = self.scan_device_ports(device, outcome)
+                if outcome.get('skipped'):
+                    return {'success': False, 'error': 'This device is excluded from security scans.'}
+                if outcome.get('failed'):
+                    return {'success': False, 'error': 'The device scan could not finish.'}
+                baseline = not self._completed_scan_since(device.id, self._comparison_cutoff())
+                security_alerts = self.analyze_security_results(device, scan_results, baseline=baseline)
 
-                if scan_results:
-                    self.store_scan_results(scan_results)
+                if not self.store_scan_results(scan_results, (device.id,), (device.id,) if baseline else ()):
+                    return {'success': False, 'error': 'Could not save the device scan.'}
                 if security_alerts:
                     self.process_security_alerts(security_alerts)
 
@@ -1010,7 +1006,9 @@ class NetworkSecurityScanner:
 
         except Exception as e:
             logger.error(f"Error in manual device scan: {e}")
-            return {'error': str(e)}
+            return {'success': False, 'error': 'Could not run the device scan.'}
+        finally:
+            self._scan_guard.release()
 
 
 # Global security scanner service instance

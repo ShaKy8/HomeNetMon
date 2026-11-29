@@ -98,13 +98,14 @@ class TestLightTheme:
         """A twin must win or lose exactly where its dark rule does, so the gate goes inside :where()."""
         for page in self.PAGES:
             css = re.search(r'<style>(.*?)</style>', (ROOT / 'templates' / f'{page}.html').read_text(), flags=re.S).group(1)
-            assert self.GATE in css, page
+            assert self.GATE in css or 'var(--surface)' in css, page
             assert not re.search(r'(?<!:where\()\[data-bs-theme="light"\]', css), page
 
     def test_analytics_charts_take_their_colours_from_the_theme(self):
         html = (ROOT / 'templates/analytics.html').read_text()
-        assert 'function chartColors()' in html and 'chartColors().text' in html
-        assert "color: '#e0e0e0'" not in html and "grid: { color: 'rgba(255, 255, 255, 0.1)' }" not in html
+        assert "getPropertyValue('--ink')" in html and "getPropertyValue('--line')" in html
+        assert "attributeFilter: ['data-bs-theme']" in html
+        assert 'ticks: {color: colors.text}' in html
 
     def test_base_restyles_bootstraps_always_dark_helpers_for_light(self):
         base = (ROOT / 'templates/base_beautiful.html').read_text()
@@ -123,23 +124,17 @@ class TestLightTheme:
         hi, lo = sorted((lum(a), lum(b)), reverse=True)
         return (hi + 0.05) / (lo + 0.05)
 
-    @pytest.mark.parametrize('role', ['danger', 'success', 'warning', 'secondary'])
-    def test_navbar_badges_are_readable_on_the_navbar(self, role):
-        """The navbar is solid teal in both themes. The page badges' 20 % tints turn grey-teal on it: the alert
-        count's red text measured 1.31:1 (light) and 1.95:1 (dark), the "Connected" badge's green 1.74:1 and
-        2.06:1. On the red tint no text colour reaches 4.5:1, on the green one only dark text unlike the rest of the
-        bar, so the navbar's badges get an opaque fill, the same in both themes. Warning (1.03:1 and 2.15:1) and
-        secondary (2.23:1 and 2.30:1) would fail the same way, so they are covered before either is used there."""
-        base = (ROOT / 'templates/base_beautiful.html').read_text()
-        css = re.sub(r'/\*.*?\*/', '', re.search(r'<style>(.*?)</style>', base, flags=re.S).group(1), flags=re.S)
-        selector = f'.navbar .badge.bg-{role}'
-        body = next((b for s, b in re.findall(r'([^{}]+)\{([^{}]*)\}', css) if ' '.join(s.split()) == selector), '')
-        bg = re.search(r'background(?:-color)?\s*:\s*(#[0-9a-fA-F]{6})', body)
-        fg = re.search(r'(?<![-\w])color\s*:\s*(#[0-9a-fA-F]{6})', body)
-        assert bg and fg, body
-        assert self._contrast(bg.group(1), fg.group(1)) >= 4.5
-        # it must come after the dark theme's page rule, which has the same specificity
-        assert css.index(selector) > css.index(f'[data-bs-theme="dark"] .badge.bg-{role}')
+    @pytest.mark.parametrize('theme', ['light', 'dark'])
+    def test_shell_status_and_navigation_contrast(self, theme):
+        css = (ROOT / 'static/css/shell.css').read_text()
+        selector = ':root' if theme == 'light' else ':root[data-bs-theme="dark"]'
+        rule = re.search(re.escape(selector) + r'\s*\{([^}]+)\}', css).group(1)
+        colors = dict(re.findall(r'--([\w-]+)\s*:\s*(#[0-9a-fA-F]{6})', rule))
+        for text, surface in (
+            ('ink', 'surface'), ('muted-ink', 'surface'), ('good', 'surface'),
+            ('attention', 'surface'), ('attention', 'attention-fill'), ('focus', 'soft-active'),
+        ):
+            assert self._contrast(colors[text], colors[surface]) >= 4.5, (theme, text, surface)
 
 
 class TestDashboardJs:
@@ -161,7 +156,7 @@ class TestDashboardJs:
         assert '${esc(name)}' in js and '${esc(device.ip_address)}' in js
 
     def test_triage_view_contract(self, client):
-        html = client.get('/').get_data(as_text=True)
+        html = client.get('/devices').get_data(as_text=True)
         assert 'id="needs-attention"' in html and 'id="needs-attention-count"' in html
         assert 'window.DEVICE_TYPES = [[' in html and '"apple"' in html and '"storage"' in html
         js = (ROOT / 'static/js/dashboard-page.js').read_text()
@@ -283,7 +278,7 @@ class TestRetiredPagesAndConsolidation:
         html = client.get('/network-map').get_data(as_text=True)
         assert '/api/analytics/topology/visualization' in html and 'topology-test' not in html
         assert 'data.visualization || data' in html   # payload is wrapped under `visualization`
-        assert html.count('cdn.jsdelivr.net/npm/d3@7') == 1
+        assert html.count('/static/vendor/d3-7.9.0/d3.min.js') == 1
 
     def test_manifest_is_a_web_app_manifest(self, client):
         m = client.get('/static/manifest.json').get_json()
@@ -420,12 +415,14 @@ class TestPhase1Fixes:
         assert re.search(r'flex-wrap\s*:\s*wrap', header)
         assert re.search(r'(?<![-\w])gap\s*:', header)
 
-    def test_navbar_collapses_until_its_row_fits(self):
-        """Brand, six links, search and the right-hand group need about 1010 px in one row. navbar-expand-lg laid
-        them out from 992 px, so every page was 1010 px wide and scrolled sideways from 992 to 1010."""
-        html = (ROOT / 'templates/components/navbar.html').read_text()
-        assert 'navbar-expand-xl' in html
-        assert 'navbar-expand-lg' not in html
+    def test_shared_shell_keeps_search_and_primary_links_in_page_flow(self, client):
+        html = client.get('/').get_data(as_text=True)
+        assert 'class="hnm-shell"' in html
+        assert 'action="/devices" role="search"' in html and 'name="search"' in html
+        assert 'href="/" aria-current="page"' in html
+        assert 'class="hnm-sidebar" aria-label="Main navigation"' in html
+        for route in ('/devices', '/alerts', '/analytics', '/network-map', '/security', '/settings', '/about'):
+            assert f'class="hnm-nav-link" href="{route}"' in html
 
     def test_alert_card_rows_wrap_on_a_phone(self):
         """Acknowledge, Resolve and Delete need 353 px in one row. The single 1fr grid track grew to fit them, so
@@ -476,13 +473,11 @@ class TestPhase1Fixes:
             assert not padded, f'{page}: {padded}'
 
     def test_network_map_has_no_rules_for_its_old_top_bar(self):
-        """The Network Map's own fixed .top-nav bar, with its .nav-brand title and .nav-links row, left the markup
-        long ago; their rules, and the phone block's copy of the light body background, styled nothing. (.nav-link
-        stays: the shared navbar uses it.)"""
+        """The map uses the shared shell and does not set its own body background."""
         html = (ROOT / 'templates/topology.html').read_text()
         for gone in ('.top-nav', '.nav-brand', '.nav-links'):
             assert gone not in html, gone
-        assert html.count(':where([data-bs-theme="light"]) body {') == 1
+        assert not any(selector.split()[-1] == 'body' for selector, _ in TestLightTheme._rules('topology'))
 
     def test_analytics_page_has_no_toast_stub(self):
         html = (ROOT / 'templates/analytics.html').read_text()
@@ -499,7 +494,9 @@ class TestPhase1Fixes:
         ('static/js/security-page.js', '${escapeHtml(device.name)}'),
         ('static/js/security-page.js', "${escapeHtml(alert.message.replace('[SECURITY] ', ''))}"),
         ('templates/topology.html', '${escapeHtml(node.vendor'),
-        ('templates/analytics.html', '${escapeHtml(device.device_name)}'),
+        ('templates/analytics.html', 'link.textContent = label'),
+        ('templates/analytics.html', 'row.insertCell().textContent = value'),
+        ('templates/topology.html', 'link.append(node.name, meta)'),
     ])
     def test_lan_strings_are_escaped_on_kept_pages(self, path, needle):
         assert needle in (ROOT / path).read_text()
@@ -535,9 +532,26 @@ class TestPhase6Cleanup:
             if "url_for('static', filename='js/" in line:
                 assert 'app_version' in line, line
 
-    def test_cdn_assets_are_pinned(self):
-        assert 'chart.js@4.4.1' in (ROOT / 'templates/base_beautiful.html').read_text()
-        assert 'd3@7.9.0' in (ROOT / 'templates/topology.html').read_text()
+    def test_app_assets_are_served_locally_and_page_dependencies_are_scoped(self, client, device):
+        base = (
+            '/static/vendor/bootstrap-5.3.0/bootstrap.min.css',
+            '/static/vendor/bootstrap-5.3.0/bootstrap.bundle.min.js',
+            '/static/vendor/bootstrap-icons-1.10.0/bootstrap-icons.css',
+            '/static/vendor/socket.io-client-4.7.2/socket.io.min.js',
+            '/static/css/shell.css',
+        )
+        chart = '/static/vendor/chart.js-4.4.1/chart.umd.js'
+        graph = '/static/vendor/d3-7.9.0/d3.min.js'
+        chart_pages = ('/analytics', f'/device/{device.id}')
+        for path in ('/', '/devices', '/alerts', '/network-map', '/security', '/settings', '/about', *chart_pages):
+            html = client.get(path).get_data(as_text=True)
+            assert all(asset in html for asset in base), path
+            assert not re.search(r'(?:src|href)="https://cdn\.', html), path
+            assert (chart in html) == (path in chart_pages), path
+            assert (graph in html) == (path == '/network-map'), path
+        for asset in (*base, chart, graph, '/static/vendor/bootstrap-icons-1.10.0/fonts/bootstrap-icons.woff2'):
+            response = client.get(asset)
+            assert response.status_code == 200 and response.get_data(), asset
 
     def test_no_stale_version_strings(self, client):
         for path in ('/about', '/settings'):
@@ -637,7 +651,7 @@ class TestTwoNineUiFixes:
         assert 'window.liveSocket()' in alerts and "replace(/_/g, ' ')" in alerts
 
     def test_dashboard_type_filter_and_summary_average(self, client):
-        html = client.get('/').get_data(as_text=True)
+        html = client.get('/devices').get_data(as_text=True)
         for value in ('printers', 'storage', 'unknown'):
             assert f'<option value="{value}">' in html, value
         js = (ROOT / 'static/js/dashboard-page.js').read_text()

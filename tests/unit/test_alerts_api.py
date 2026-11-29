@@ -42,6 +42,15 @@ class TestListFilters:
         body = client.get('/api/monitoring/alerts?status=all&hours=0').get_json()
         assert body['pagination']['total'] == 5
 
+    def test_exact_alert_links_include_old_resolved_alerts(self, client, fleet):
+        alert_id = fleet['alerts'][3].id
+        body = client.get(f'/api/monitoring/alerts?alert_id={alert_id}&page=20&device_id=999999').get_json()
+        assert [a['id'] for a in body['alerts']] == [alert_id]
+        assert body['alerts'][0]['resolved'] is True
+        assert body['pagination']['page'] == 1
+        assert client.get('/api/monitoring/alerts?alert_id=999999').get_json()['alerts'] == []
+        assert client.get('/api/monitoring/alerts?alert_id=0').status_code == 400
+
     def test_status_variants(self, client, fleet):
         assert client.get('/api/monitoring/alerts?status=resolved&hours=0').get_json()['pagination']['total'] == 1
         assert client.get('/api/monitoring/alerts?status=acknowledged&hours=0').get_json()['pagination']['total'] == 1
@@ -87,6 +96,24 @@ class TestBulkActions:
         assert r.status_code == 200 and r.get_json()['count'] == 1
         assert Alert.query.filter_by(alert_type='device_down').first().acknowledged is True
         assert Alert.query.filter_by(alert_type='performance').first().acknowledged is False
+
+    def test_acknowledge_all_never_broadens_status_or_device_scope(self, client, fleet):
+        headers = {'X-CSRF-Token': _token(client)}
+        scope = {'device_id': fleet['b'].id}
+        r = client.post('/api/monitoring/alerts/acknowledge-all', json={**scope, 'status': 'resolved'}, headers=headers)
+        assert r.status_code == 200 and r.get_json()['count'] == 0
+        r = client.post('/api/monitoring/alerts/acknowledge-all',
+                        json={**scope, 'status': 'unacknowledged', 'alert_type': 'high_latency'}, headers=headers)
+        assert r.status_code == 200 and r.get_json()['count'] == 1
+        assert Alert.query.filter_by(alert_type='high_latency').one().acknowledged
+        assert not Alert.query.filter_by(alert_type='device_down').one().acknowledged
+        assert not Alert.query.filter_by(alert_type='performance').one().acknowledged
+
+    def test_acknowledge_all_rejects_invalid_scope_without_mutating(self, client, fleet):
+        r = client.post('/api/monitoring/alerts/acknowledge-all', json={'device_id': 'missing'},
+                        headers={'X-CSRF-Token': _token(client)})
+        assert r.status_code == 400
+        assert Alert.query.filter_by(acknowledged=True).count() == 1
 
     def test_acknowledge_all_without_filters_covers_every_open_alert(self, client, fleet):
         r = client.post('/api/monitoring/alerts/acknowledge-all', json={}, headers={'X-CSRF-Token': _token(client)})
