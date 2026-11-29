@@ -231,7 +231,8 @@ class AlertManager:
             query = Alert.query.filter_by(resolved=False)
             if wan_alert_ids is not None:
                 rule = 'connectivity'
-                query = query.filter(Alert.alert_type.in_(('wan_down', 'gateway_down')), Alert.id.in_(wan_alert_ids))
+                query = query.filter(Alert.alert_type.in_(('wan_down', 'gateway_down', 'wan_slowdown')),
+                                     Alert.id.in_(wan_alert_ids))
             else:
                 rule = 'service_check_down'
                 query = query.filter_by(alert_type=rule).filter(Alert.alert_subtype.not_in(service_check_ids))
@@ -573,6 +574,7 @@ This is an automated message from HomeNetMon.
         'wan_down': ('🌐 Internet down', 'urgent', 'rotating_light,globe_with_meridians'),
         'gateway_down': ('🌐 Gateway unreachable', 'urgent', 'rotating_light,globe_with_meridians'),
         'wan_recovery': ('🌐 Internet restored', 'default', 'white_check_mark,globe_with_meridians'),
+        'wan_slowdown': ('Connection quality degraded', 'default', 'warning,globe_with_meridians'),
         'service_check_down': ('Service check failed', 'default', 'warning'),
         'service_check_recovery': ('Service check recovered', 'default', 'white_check_mark'),
         'performance': ('📉 Performance degraded', 'default', 'chart_with_downwards_trend'),
@@ -586,7 +588,7 @@ This is an automated message from HomeNetMon.
         if alert.alert_type.startswith('security_'):
             return f"{link}&alert_type_prefix=security_"
         if alert.device_id and alert.alert_type not in (
-            'wan_down', 'wan_recovery', 'gateway_down', 'service_check_down', 'service_check_recovery',
+            'wan_down', 'wan_recovery', 'gateway_down', 'wan_slowdown', 'service_check_down', 'service_check_recovery',
         ):
             return f"{link}&device_id={alert.device_id}"
         return link

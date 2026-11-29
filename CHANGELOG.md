@@ -4,6 +4,12 @@ All notable changes to HomeNetMon will be documented in this file.
 
 ## [Unreleased]
 
+## [2.17.0] - 2026-11-29
+
+### Added
+- Overview compares gateway and primary external probe latency and misses with the past week and flags sustained slowdowns.
+- A sustained slowdown can send one warning through the configured notification channels while the connection is reachable.
+
 ## [2.16.0] - 2026-11-29
 
 ### Added

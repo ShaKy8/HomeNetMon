@@ -1007,7 +1007,7 @@ def delete_alert_suppression(suppression_id):
 @monitoring_bp.route('/wan', methods=['GET'])
 @create_endpoint_limiter('relaxed')
 def get_wan_status():
-    """Internet / gateway reachability: current state plus availability over ?hours= (24)."""
+    """Current reachability and probe quality, with availability and samples over ?hours= (24)."""
     try:
         hours = max(1, min(request.args.get('hours', default=24, type=int) or 24, 24 * 30))
         wan = getattr(current_app, 'wan_monitor', None)

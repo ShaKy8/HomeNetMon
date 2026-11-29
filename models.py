@@ -744,6 +744,7 @@ class Alert(db.Model):
         'security_suspicious_port': 'Suspicious port open',
         'wan_down': 'Internet down',
         'wan_recovery': 'Internet restored',
+        'wan_slowdown': 'Connection quality degraded',
         'gateway_down': 'Gateway unreachable',
         'service_check_down': 'Service check failed',
         'service_check_recovery': 'Service check recovered',

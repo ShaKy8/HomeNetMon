@@ -14,6 +14,11 @@ count, and the header indicates whether live updates are connected.
 - During connectivity issues, Overview shows gateway, external ping, and DNS evidence together. A second
   external destination is checked after the primary misses. A reply from either target shows external reachability.
   Use **Incident evidence** on a recorded network alert to open its time window. Nearby device alerts give context.
+- **Connection quality** shows median reply time and missed checks over the last 30 minutes next to the previous
+  seven days for the same targets. Gateway and primary external results have separate sample counts. A warning
+  needs a sustained change across both halves of the recent window. New slowdown warnings use the configured
+  notification channels and quiet hours. Alerts records the warning until the measured quality recovers or the
+  connection enters a confirmed outage.
 - **Services** shows the latest results for DNS and LAN web checks. Expand a check to see 24-hour availability,
   response time, and saved outage and recovery timestamps. **Service checks** in Settings manages these targets.
 - **Incident timeline** opens the gateway, external ping, DNS, and web check history in Trends.

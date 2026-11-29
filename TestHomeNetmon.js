@@ -249,6 +249,62 @@ test.describe('Dashboard', () => {
     expect(wanRequests).toBe(3);
   });
 
+  test('overview shows a single quality warning and keeps comparisons current without extra polling', async ({ page }) => {
+    const now = new Date().toISOString();
+    const probe = (target, reasons, recent, baseline) => ({
+      target, state: 'degraded', reasons, last_sample_at: now, recent, baseline,
+    });
+    const quality = {
+      evaluated_at: now, recent_minutes: 30, baseline_days: 7, stale_after_s: 180,
+      gateway: probe('192.168.1.1', ['latency'], {samples: 30, misses: 1, median_ms: 28.2},
+        {samples: 112, misses: 2, median_ms: 2}),
+      external: probe('1.1.1.1', ['misses'], {samples: 30, misses: 8, median_ms: 17},
+        {samples: 112, misses: 2, median_ms: 16}),
+    };
+    let wanRequests = 0;
+    await page.route('**/api/monitoring/wan?hours=1', route => {
+      wanRequests++;
+      return route.fulfill({json: {last_check: now, check_interval: 60, quality, gateway: {up: true}, internet: {up: true}}});
+    });
+    await page.route('**/api/monitoring/overview*', route => route.fulfill({json: {as_of: now, issues: [], issue_count: 0}}));
+    await page.setViewportSize({width: 390, height: 844});
+    await page.goto('/');
+    const warning = page.getByRole('link', {name: 'Connection quality below usual'});
+    const panel = page.getByRole('region', {name: 'Connection quality'});
+    const gateway = page.locator('#overview-quality-gateway');
+    const external = page.locator('#overview-quality-external');
+    await expect(warning).toHaveCount(1);
+    await expect(page.locator('#overview-issues')).toContainText('Gateway saw slower replies · External saw more missed replies');
+    await warning.click();
+    await expect(page).toHaveURL(/#overview-quality$/);
+    await expect(panel).toContainText('Last 30 min');
+    await expect(panel).toContainText('Earlier 7 days');
+    await expect(gateway).toContainText(/28.2 ms median.*1 of 30 missed/);
+    await expect(gateway).toContainText(/2 ms median.*2 of 112 missed/);
+    await expect(external).toContainText(/17 ms median.*8 of 30 missed/);
+    expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBeTruthy();
+
+    await page.waitForFunction(() => window['liveSocket']()?.connected);
+    const pushWan = data => page.evaluate(event => window['liveSocket']().onevent({data: ['wan_status', event]}), {
+      last_check: now, gateway_up: true, internet_up: true, ...data,
+    });
+    await pushWan({quality: {...quality, gateway: {...quality.gateway, state: 'normal'}, external: {...quality.external, state: 'normal'}}});
+    await expect(warning).toHaveCount(0);
+    await pushWan({quality: {...quality,
+      gateway: {...quality.gateway, state: 'insufficient'}, external: {...quality.external, state: 'stale'},
+    }});
+    await expect(gateway).toContainText('Not enough samples');
+    await expect(external).toContainText('Samples are stale');
+    await expect(warning).toHaveCount(0);
+    await pushWan({quality, internet_up: false, active_alert_id: 317, active_alert_type: 'wan_down'});
+    await expect(page.getByRole('link', {name: 'Internet check failed'})).toBeVisible();
+    await expect(warning).toHaveCount(0);
+    await pushWan({quality: {...quality, evaluated_at: new Date(Date.now() - 480000).toISOString()}});
+    await expect(panel).toContainText('These measurements are stale.');
+    await expect(warning).toHaveCount(0);
+    expect(wanRequests).toBe(1);
+  });
+
   test('overview labels the capped window and accepts a check when browser storage is blocked', async ({ page }) => {
     const asOf = new Date().toISOString();
     const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000).toISOString();

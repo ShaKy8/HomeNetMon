@@ -6,7 +6,7 @@ Where this file and the code disagree, the code is right: follow the code and co
 
 ## 1. What this project is
 
-HomeNetMon is a Flask + SQLAlchemy + Socket.IO web app that monitors the devices on one home or small-office subnet (a single `/24`). It discovers devices (kernel ARP table plus an nmap ping sweep), pings them on an interval, checks the internet link, port-scans on a schedule, raises alerts, sends notifications (ntfy push, email, webhook, Discord) and serves a server-rendered Bootstrap dashboard with live WebSocket updates. It is not meant for corporate networks. Current version: 2.16.0.
+HomeNetMon is a Flask + SQLAlchemy + Socket.IO web app that monitors the devices on one home or small-office subnet (a single `/24`). It discovers devices (kernel ARP table plus an nmap ping sweep), pings them on an interval, checks the internet link, port-scans on a schedule, raises alerts, sends notifications (ntfy push, email, webhook, Discord) and serves a server-rendered Bootstrap dashboard with live WebSocket updates. It is not meant for corporate networks. Current version: 2.17.0.
 
 Three properties shape every decision:
 
@@ -219,6 +219,7 @@ Models, all in `models.py`: `Device`, `DeviceIpHistory`, `DiscoveryRun`, `Monito
 - Discovery keeps active progress in the worker and saves terminal snapshots in `DiscoveryRun` after inventory writes. Timing uses a monotonic clock. The status API can restore the latest recorded outcome when a worker has just started.
 - Service probes save UTC results and elapsed time under the target configuration used for the check. Two consecutive failures confirm an outage. The first later success records recovery. Retention preserves the latest state of active targets.
 - The WAN check saves the primary result and probes a second external destination only after a primary miss. Older rows have no second observation. A second reply preserves external reachability and leaves the primary miss visible.
+- The WAN worker also compares 30 minutes of gateway and primary external samples with the preceding seven days for each current target. Both recent halves must be populated and meet a warning threshold. Latency uses successful replies and misses keep their own denominator. Overview uses the worker snapshot and drops stale results.
 - The incident view and CSV read persisted WAN and service samples. Misses are grouped by probe and target. Sampling gaps longer than three minutes for pings or six minutes for services split spans. Linking a WAN or gateway alert opens its evidence window with up to 15 minutes of context on each side.
 - Timestamps are naive UTC (`datetime.utcnow()`); serializers append `Z`. The local clock is used on purpose where a person thinks in local time (quiet hours, daily suppression windows).
 - `Device.ip_address` is unique and nullable (cleared when another MAC takes the address). `Device.status` is derived from `last_seen` and `constants.DEVICE_DOWN_AFTER_SECONDS`.

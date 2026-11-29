@@ -83,7 +83,7 @@ def active_overview(*, as_of: datetime | None = None):
     )]
     groups = defaultdict(list)
     for alert in visible:
-        if alert.alert_type not in _RECOVERY_TYPES:
+        if alert.alert_type not in _RECOVERY_TYPES and alert.alert_type != 'wan_slowdown':
             groups[_alert_key(alert)].append(alert)
     selected = sorted(groups.values(), key=_group_priority, reverse=True)[:5]
 

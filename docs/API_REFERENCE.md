@@ -58,7 +58,7 @@ DATABASE_URL=sqlite:///:memory: venv/bin/python scripts/generate_api_reference.p
 | `GET` | `/api/monitoring/service-checks` | Current service check configuration and the latest background results. Rate limit tier: relaxed. |
 | `PUT` | `/api/monitoring/service-checks` | Save legacy settings or replace the named monitor list. Rate limit tier: strict. |
 | `GET` | `/api/monitoring/summary` | Get comprehensive monitoring summary for high-level dashboard Rate limit tier: relaxed. |
-| `GET` | `/api/monitoring/wan` | Internet / gateway reachability: current state plus availability over ?hours= (24). Rate limit tier: relaxed. |
+| `GET` | `/api/monitoring/wan` | Current reachability and probe quality, with availability and samples over ?hours= (24). Rate limit tier: relaxed. |
 
 ## Alerts, suppression rules, notification log
 

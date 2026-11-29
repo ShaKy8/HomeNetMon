@@ -58,6 +58,9 @@
 .overview-changes h3 { font-size: .95rem; margin: 0; }
 .overview-connectivity { gap: .35rem; padding: .65rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .overview-connectivity h3 { margin: 0; font-size: .95rem; }
+.overview-quality-table { table-layout: fixed; width: 100%; }
+.overview-quality-table :is(th, td) { overflow-wrap: anywhere; }
+.overview-quality-table small { display: block; color: var(--muted-ink); }
 .overview-related { padding-inline-start: 1.25rem; margin: 0; overflow-wrap: anywhere; }
 .overview-related li + li { margin-top: .25rem; }
 .overview-discovery-top button { min-height: 44px; }
@@ -398,6 +401,32 @@
             <p id="overview-issues-empty" class="overview-muted">Waiting for health checks</p>
             <ul class="overview-issues" id="overview-issues"></ul>
             <p id="overview-issues-more" class="overview-muted small" hidden></p>
+        </section>
+        <section class="overview-panel" id="overview-quality" aria-labelledby="overview-quality-title" tabindex="-1">
+            <div class="overview-panel-heading">
+                <h2 id="overview-quality-title">Connection quality</h2>
+                <a href="{{ url_for('analytics', hours=168) }}#incidents" class="small">Compare in Trends</a>
+            </div>
+            <p class="overview-muted small" id="overview-quality-status">Waiting for connection samples…</p>
+            <table class="table table-sm mb-0 mt-2 overview-quality-table" aria-label="Connection quality measurements" hidden>
+                <thead>
+                    <tr>
+                        <th scope="col">Probe</th>
+                        <th scope="col" id="overview-quality-recent">Last 30 min</th>
+                        <th scope="col" id="overview-quality-baseline">Earlier 7 days</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for kind, name in [('gateway', 'Gateway'), ('external', 'External (primary)')] %}
+                    <tr id="overview-quality-{{ kind }}">
+                        <th scope="row">{{ name }}<small data-quality-state></small></th>
+                        {% for period in ['recent', 'baseline'] %}
+                        <td data-quality-{{ period }}><span></span><small></small></td>
+                        {% endfor %}
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
         </section>
         <section class="overview-panel" aria-labelledby="overview-services-title">
             <div class="overview-panel-heading">

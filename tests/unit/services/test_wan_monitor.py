@@ -2,14 +2,16 @@
 
 from datetime import datetime, timedelta
 import sqlite3
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 
 import pytest
 
 from flask import Flask
 
 from models import Alert, Configuration, Device, WAN_SECONDARY_COLUMNS, WanCheck, _ensure_columns, db, init_db
+from monitoring.alerts import AlertManager
 from monitoring.wan_monitor import WanMonitor, detect_default_gateway
+from monitoring.wan_quality import empty_quality, evaluate_quality
 
 
 @pytest.fixture
@@ -52,6 +54,37 @@ def test_secondary_reply_keeps_internet_reachable_without_overwriting_primary(ap
             'secondary': {'target': '9.9.9.9', 'up': True, 'rtt_ms': 0.0},
         }
     assert state['status'] == 'up' and state['consecutive_failures'] == 0
+
+
+def test_slowdown_notifies_once_and_closes_when_quality_recovers(app, wan, monkeypatch):
+    manager = AlertManager(app)
+    sender = Mock()
+    monkeypatch.setattr(manager, 'send_alert_notifications', sender)
+    monkeypatch.setattr(app, 'alert_manager', manager)
+
+    normal = empty_quality()
+    normal['evaluated_at'] = datetime.utcnow().isoformat() + 'Z'
+    normal['gateway']['state'] = normal['external']['state'] = 'normal'
+    degraded = {**normal, 'external': {**normal['external'], 'state': 'degraded', 'reasons': ['latency'],
+                                      'recent': {'median_ms': 65}, 'baseline': {'median_ms': 14}}}
+    samples = Mock(side_effect=[normal, degraded, degraded, degraded, normal])
+    monkeypatch.setattr(wan, '_measure_quality', samples)
+    with app.app_context(), patch('monitoring.wan_monitor.ping_host', side_effect=_pings(1.0, 14.0)):
+        wan.check_once()
+        wan.check_once()
+        wan.check_once()
+        alert = Alert.query.filter_by(alert_type='wan_slowdown').one()
+        assert not alert.resolved and '65 ms' in alert.message and '14 ms' in alert.message
+        sender.assert_called_once_with(alert)
+
+        restarted = WanMonitor(app)
+        restarted._gateway_cache = wan._gateway_cache
+        monkeypatch.setattr(restarted, '_measure_quality', samples)
+        restarted.check_once()
+        assert Alert.query.filter_by(alert_type='wan_slowdown').count() == 1
+        restarted.check_once()
+        assert alert.resolved and alert.resolved_at is not None
+        sender.assert_called_once()
 
 
 def test_three_target_failures_raise_one_wan_down_alert(app, wan):
@@ -141,6 +174,31 @@ def test_api_endpoint(client, app, wan, monkeypatch):
     r = client.get('/api/monitoring/wan?hours=6')
     assert r.status_code == 200
     assert r.get_json()['hours'] == 6
+
+
+def test_quality_is_evaluated_once_by_the_worker_and_reused_for_readers(client, app, wan, monkeypatch):
+    monkeypatch.setattr(app, 'wan_monitor', wan)
+    with (patch('monitoring.wan_monitor.ping_host', side_effect=_pings(1.0, 10.0)) as probe,
+          patch('monitoring.wan_monitor.evaluate_quality', wraps=evaluate_quality) as evaluate,
+          patch.object(app.socketio, 'emit') as emit):
+        assert client.get('/api/monitoring/wan').get_json()['quality']['evaluated_at'] is None
+        with app.app_context():
+            quality = wan.check_once(notify=False)['quality']
+        assert quality['gateway']['state'] == quality['external']['state'] == 'insufficient'
+        assert quality['external']['recent'] == {'samples': 1, 'misses': 0, 'median_ms': 10.0}
+        assert client.get('/api/monitoring/wan').get_json()['quality'] == quality
+        event, payload = emit.call_args.args
+        assert event == 'wan_status' and payload['quality'] == quality
+        assert evaluate.call_count == 1 and probe.call_count == 2
+
+
+def test_quality_failure_keeps_reachability_and_marks_evidence_unknown(app, wan):
+    with (app.app_context(), patch('monitoring.wan_monitor.ping_host', side_effect=_pings(1.0, 10.0)),
+          patch('monitoring.wan_monitor.evaluate_quality', side_effect=RuntimeError('test query failure'))):
+        state = wan.check_once(notify=False)
+        assert state['internet_up'] is True and state['status'] == 'up' and WanCheck.query.count() == 1
+        assert state['quality']['gateway']['state'] == 'unknown'
+        assert state['quality']['external']['target'] == '1.1.1.1'
 
 
 @pytest.mark.parametrize(('first', 'first_check', 'second_check'), [

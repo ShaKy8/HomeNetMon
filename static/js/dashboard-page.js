@@ -111,6 +111,7 @@ function initializeSocket() {
         active_alert_id: data.active_alert_id,
         active_alert_type: data.active_alert_type,
         service_checks: data.service_checks ?? wanState?.service_checks,
+        quality: data.quality === undefined ? wanState?.quality : data.quality,
     }));
     socket.on('alert_update', debounce(() => {
         if (!document.hidden) {
@@ -548,6 +549,55 @@ function setSignal(id, label, tone, timeId, time) {
     document.getElementById(timeId).textContent = time;
 }
 
+function renderConnectionQuality(wanStale, outage) {
+    const quality = wanState?.quality;
+    const status = document.getElementById('overview-quality-status');
+    const table = document.querySelector('#overview-quality table');
+    table.hidden = !quality;
+    if (!quality) {
+        status.textContent = wanState === undefined ? 'Waiting for connection samples…' : 'Connection quality is unavailable.';
+        return null;
+    }
+    const evaluated = Date.parse(quality.evaluated_at);
+    const stale = wanStale || (Number.isFinite(evaluated) && Date.now() - evaluated > 1000 * quality.stale_after_s);
+    document.getElementById('overview-quality-recent').textContent = `Last ${quality.recent_minutes} min`;
+    document.getElementById('overview-quality-baseline').textContent = `Earlier ${quality.baseline_days} days`;
+    status.textContent = stale ? 'These measurements are stale.' : 'Median reply time uses successful samples.';
+    const warnings = [];
+    for (const [kind, name] of [['gateway', 'Gateway'], ['external', 'External']]) {
+        const probe = quality[kind];
+        const row = document.getElementById(`overview-quality-${kind}`);
+        const qualityNote = row.querySelector('[data-quality-state]');
+        const state = stale && probe?.last_sample_at ? 'stale' : probe?.state;
+        const reasons = [
+            probe?.reasons?.includes('latency') ? 'slower replies' : '',
+            probe?.reasons?.includes('misses') ? 'more missed replies' : '',
+        ].filter(Boolean).join(' and ');
+        qualityNote.textContent = state === 'degraded' ? reasons || 'Below usual' : {
+            insufficient: 'Not enough samples',
+            unknown: probe?.target ? 'No samples yet' : 'No target available',
+            stale: 'Samples are stale',
+            unreachable: 'Probe unreachable',
+        }[state] || '';
+        qualityNote.dataset.tone = state === 'degraded' && !outage ? 'attention' : '';
+        if (state === 'degraded' && !outage && !stale) warnings.push(`${name} saw ${reasons || 'weaker results'}`);
+        for (const period of ['recent', 'baseline']) {
+            const cell = row.querySelector(`[data-quality-${period}]`);
+            const stats = probe?.[period];
+            const hasSamples = stats && stats.samples > 0;
+            cell.querySelector('span').textContent = !hasSamples ? 'No samples' : Number.isFinite(stats.median_ms) ?
+                `${stats.median_ms.toLocaleString([], {maximumFractionDigits: 1})} ms median` : 'No replies';
+            cell.querySelector('small').textContent = hasSamples ? `${stats.misses} of ${stats.samples} missed` : '';
+        }
+    }
+    return warnings.length ? {
+        label: 'Connection quality below usual',
+        detail: warnings.join(' · '),
+        href: '#overview-quality',
+        urgent: true,
+    } : null;
+}
+
 function renderServiceChecks(gatewayReachable) {
     const services = wanState?.service_checks;
     const list = document.getElementById('overview-services');
@@ -683,6 +733,8 @@ function renderOverview() {
     if (monitorStatus && !monitorStatus.healthy) {
         issues.push({label: 'Some background checks are stale', detail: 'Review service health for the affected checks.', href: '/about'});
     }
+    const qualityIssue = renderConnectionQuality(stale, !checked || currentType || activeAlertId);
+    if (qualityIssue) issues.push(qualityIssue);
     const serviceChecks = renderServiceChecks(checked && !stale && wanState.gateway?.up === true);
     const serviceDefinitions = wanState?.service_checks?.monitors;
     const serviceAlertIds = new Set(groups.filter(group => group.alert_type === 'service_check_down')

@@ -23,6 +23,7 @@ from core.health import record_heartbeat
 from models import Alert, Configuration, Device, WanCheck, db
 from monitoring.ping import ping_host
 from monitoring.service_checks import CHECK_INTERVAL, ServiceChecks, read_settings
+from monitoring.wan_quality import HISTORY_WINDOW, age_quality, empty_quality, evaluate_quality
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +77,7 @@ class WanMonitor:
             'consecutive_failures': 0, 'gateway_failures': 0,
             'active_alert_id': None, 'active_alert_type': None,
             'last_check': None, 'last_change': None, 'status': 'unknown',
+            'quality': empty_quality(),
         }
 
     # ---- configuration --------------------------------------------------
@@ -177,9 +179,64 @@ class WanMonitor:
         s['active_alert_type'] = active.alert_type if active else None
         if s['status'] != previous['status']:
             s['last_change'] = now.isoformat() + 'Z'
+        s['quality'] = self._measure_quality(now, gateway, target if primary else None)
         self.state = s
         self._push()
+        try:
+            self._quality_alerting(s, previous, gateway_device, now, notify)
+        except Exception as e:
+            db.session.rollback()
+            logger.warning(f'Could not update WAN slowdown alert: {e}')
         return dict(s)
+
+    def _measure_quality(self, now, gateway, target):
+        interval = DEFAULTS['wan_check_interval']
+        try:
+            interval = self.interval()
+            rows = db.session.query(
+                WanCheck.timestamp, WanCheck.gateway_ip, WanCheck.gateway_up, WanCheck.gateway_rtt_ms,
+                WanCheck.target, WanCheck.internet_up, WanCheck.target_rtt_ms, WanCheck.secondary_up,
+            ).filter(WanCheck.timestamp.between(now - HISTORY_WINDOW, now)).order_by(
+                WanCheck.timestamp, WanCheck.id
+            ).yield_per(512)
+            return evaluate_quality(rows, as_of=now, gateway_ip=gateway, primary_target=target, check_interval=interval)
+        except Exception as e:
+            db.session.rollback()
+            logger.warning(f'Could not evaluate WAN probe quality: {e}')
+            return empty_quality(interval, gateway_ip=gateway, primary_target=target)
+
+    def _quality_alerting(self, state, previous, device, now, notify):
+        manager = getattr(self.app, 'alert_manager', None)
+        if manager is None:
+            return
+        quality = state['quality']
+        signals = ('gateway', 'external')
+        active = Alert.query.filter_by(alert_type='wan_slowdown', resolved=False).first()
+        if active:
+            if state['status'] == 'down' or all(quality[signal]['state'] == 'normal' for signal in signals):
+                manager.resolve_alerts(wan_alert_ids={active.id}, wan_resolved_at=now)
+            return
+        if device is None or state['status'] != 'up' or state['gateway_up'] is not True:
+            return
+        prior = previous['quality']
+        if prior['evaluated_at'] is None or (previous['status'] == 'up' and any(
+            prior[signal]['state'] == 'degraded' for signal in signals
+        )):
+            return
+        evidence = []
+        for label, signal in (('Gateway', 'gateway'), ('Primary external probe', 'external')):
+            lane = quality[signal]
+            if lane['state'] != 'degraded':
+                continue
+            recent, baseline = lane['recent'], lane['baseline']
+            if 'latency' in lane['reasons']:
+                evidence.append(f"{label} median reply {recent['median_ms']} ms over 30 minutes "
+                                f"compared with {baseline['median_ms']} ms over the preceding week.")
+            if 'misses' in lane['reasons']:
+                evidence.append(f"{label} missed {recent['misses']} of {recent['samples']} checks in 30 minutes.")
+        if evidence:
+            manager.create_alert(device.id, 'wan_slowdown', 'warning', ' '.join(evidence), subtype='quality',
+                                 notify=notify, created_at=now)
 
     # ---- alerts -------------------------------------------------------------
     def _gateway_device(self, gateway=None):
@@ -248,14 +305,17 @@ class WanMonitor:
         if socketio is None:
             return
         try:
-            socketio.emit('wan_status', {**self.state, 'service_checks': self.service_checks.snapshot(history=False)},
+            state = self.state
+            socketio.emit('wan_status', {**state, 'quality': age_quality(state['quality'], as_of=datetime.utcnow()),
+                                         'service_checks': self.service_checks.snapshot(history=False)},
                           room='updates_monitoring_summary')
         except Exception as e:
             logger.debug(f"wan_status emit skipped: {e}")
 
     # ---- API view -----------------------------------------------------------
     def status(self, hours: int = 24) -> dict:
-        since = datetime.utcnow() - timedelta(hours=hours)
+        now = datetime.utcnow()
+        since = now - timedelta(hours=hours)
         rows = WanCheck.query.filter(WanCheck.timestamp >= since).order_by(WanCheck.timestamp.asc()).all()
         total = len(rows)
         observed = [row for row in rows if row.effective_internet_up is not None]
@@ -288,6 +348,7 @@ class WanMonitor:
             'primary_availability_pct': round(primary_up / len(observed) * 100, 1) if observed else None,
             'avg_rtt_ms': round(sum(rtts) / len(rtts), 1) if rtts else None,
             'check_interval': self.interval(),
+            'quality': age_quality(s['quality'], as_of=now),
             'service_checks': self.service_checks.snapshot(history=False),
             'timeline': timeline,
         }
