@@ -780,11 +780,88 @@ let scanSnapshot = null;
 let scanStarting = false;
 let scanStatusAvailable = false;
 
-function elapsedScanTime(start, end) {
-    const seconds = Math.max(0, Math.floor((Date.parse(end) - Date.parse(start)) / 1000));
-    if (!Number.isFinite(seconds)) return '';
+const discoveryResults = {
+    completed: 'Discovery complete', partial: 'Partial discovery', failed: 'Discovery failed',
+    interrupted: 'Discovery interrupted',
+};
+const discoveryPhases = {
+    starting: 'Starting', neighbor_table: 'Neighbor table', sweep: 'Network sweep', merge: 'Merge results',
+    process: 'Process devices', save: 'Save results', finalize: 'Finalize',
+};
+
+function formatScanDuration(value) {
+    if (!Number.isFinite(value) || value < 0) return '';
+    if (value > 0 && value < 1) return value < 0.1 ? '<0.1 sec' : `${Math.round(value * 10) / 10} sec`;
+    const seconds = Math.floor(value);
     const minutes = Math.floor(seconds / 60);
     return minutes ? `${minutes} min ${seconds % 60} sec` : `${seconds} sec`;
+}
+
+function scanDuration(run, timestamp) {
+    const end = run.finished_at || timestamp || run.updated_at;
+    const elapsed = Math.max(0, (Date.parse(end) - Date.parse(run.started_at)) / 1000);
+    const measured = run.status !== 'running' && formatScanDuration(run.duration_seconds);
+    return measured || formatScanDuration(elapsed);
+}
+
+function scanFinishedAt(run) {
+    const finished = Date.parse(run.finished_at);
+    return Number.isFinite(finished) ? new Date(finished).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}) : '';
+}
+
+function scanRunDetails(run) {
+    const hasCounts = run.status === 'completed' || run.status === 'partial';
+    return [
+        scanFinishedAt(run),
+        hasCounts && Number.isInteger(run.devices_found) ? `${run.devices_found} found` : '',
+        hasCounts && Number.isInteger(run.new_devices) ? `${run.new_devices} new` : '',
+    ].filter(Boolean);
+}
+
+function renderDiscoveryHistory(body) {
+    const lastSuccess = body.last_success;
+    const lastSuccessRow = document.getElementById('scan-last-success');
+    lastSuccessRow.hidden = !lastSuccess || lastSuccess.scan_id === scanSnapshot?.scan_id;
+    if (!lastSuccessRow.hidden) {
+        document.getElementById('scan-last-success-detail').textContent = scanRunDetails(lastSuccess).join(' · ');
+    }
+
+    const range = document.getElementById('scan-duration-range');
+    const measured = body.typical_duration;
+    const min = formatScanDuration(measured?.min_seconds);
+    const max = formatScanDuration(measured?.max_seconds);
+    const samples = measured?.sample_count;
+    const hasRange = min && max && Number.isInteger(samples) && samples > 0;
+    range.hidden = !hasRange && measured !== null;
+    range.textContent = hasRange ? `Recorded duration range · ${min} to ${max} from ${samples} successful ${samples === 1 ? 'run' : 'runs'}` :
+        'More successful runs are needed to show a duration range.';
+
+    const runs = Array.isArray(body.recent_runs) ? body.recent_runs : null;
+    const rows = document.getElementById('scan-history-runs');
+    const empty = document.getElementById('scan-history-empty');
+    const recentRuns = (runs || []).filter(run => Object.hasOwn(discoveryResults, run?.status));
+    empty.hidden = recentRuns.length > 0;
+    empty.textContent = runs ? 'No discovery runs recorded yet.' : 'Discovery history is unavailable.';
+    rows.hidden = !recentRuns.length;
+    rows.replaceChildren(...recentRuns.map(run => {
+        const item = document.createElement('li');
+        const status = document.createElement('strong');
+        status.textContent = discoveryResults[run.status];
+        if (run.status !== 'completed') status.dataset.tone = 'attention';
+        const detail = [...scanRunDetails(run), scanDuration(run)].filter(Boolean);
+        item.append(status);
+        if (detail.length) item.append(` · ${detail.join(' · ')}`);
+        return item;
+    }));
+
+    const phases = document.getElementById('scan-history-phases');
+    const latest = recentRuns[0]?.phase_seconds;
+    const timings = Object.entries(discoveryPhases).flatMap(([phase, label]) => {
+        const duration = formatScanDuration(latest?.[phase]);
+        return duration ? [`${label} ${duration}`] : [];
+    });
+    phases.hidden = !timings.length;
+    phases.textContent = timings.length ? `Latest run phases · ${timings.join(' · ')}` : '';
 }
 
 function renderDiscovery(body) {
@@ -798,27 +875,28 @@ function renderDiscovery(body) {
     button.textContent = scanStarting ? 'Starting…' : status === 'running' ? 'Discovery running' : 'Discover devices';
     document.getElementById('scan-phase-text').textContent = scanSnapshot ? (
         status === 'running' ? scanSnapshot.phase_label :
-            {completed: 'Discovery complete', partial: 'Partial discovery', failed: 'Discovery failed',
-                interrupted: 'Discovery interrupted'}[status] || 'Discovery status unavailable'
-    ) : scanStatusAvailable ? 'No discovery recorded yet' : 'Discovery status unavailable';
+            discoveryResults[status] || 'Discovery status unavailable'
+    ) : scanStatusAvailable ? 'No discovery running' : 'Discovery status unavailable';
 
-    const duration = scanSnapshot && elapsedScanTime(scanSnapshot.started_at,
-        scanSnapshot.finished_at || body?.timestamp || scanSnapshot.updated_at);
+    const duration = scanSnapshot && scanDuration(scanSnapshot, body?.timestamp);
     document.getElementById('scan-duration').textContent = duration ?
         `${status === 'running' ? 'Elapsed' : 'Duration'} · ${duration}` : '';
     const lastUpdate = checkedTime(scanSnapshot?.updated_at);
+    const finishedAt = status === 'completed' && scanFinishedAt(scanSnapshot);
     const processing = status === 'running' && scanSnapshot.phase === 'process' && scanSnapshot.devices_found > 0 &&
         Number.isInteger(scanSnapshot.devices_processed);
+    const detail = finishedAt ? `Finished ${finishedAt}` : processing ?
+        `${scanSnapshot.devices_processed} of ${scanSnapshot.devices_found} devices processed` :
+        lastUpdate ? `Last phase update at ${lastUpdate}` : '';
     document.getElementById('scan-status').textContent = !scanStatusAvailable ?
-        'Unable to check for updates. Any result shown is the last known state.' : scanSnapshot?.message ||
-            (processing ? `${scanSnapshot.devices_processed} of ${scanSnapshot.devices_found} devices processed` :
-                lastUpdate ? `Last phase update at ${lastUpdate}` : '');
+        'Unable to check for updates. Any result shown is the last known state.' : scanSnapshot?.message || detail;
     const showCounts = status === 'completed' || status === 'partial';
     document.getElementById('scan-results').hidden = !showCounts;
     if (showCounts) {
         document.getElementById('devices-found').textContent = scanSnapshot.devices_found;
         document.getElementById('new-devices').textContent = scanSnapshot.new_devices;
     }
+    if (body) renderDiscoveryHistory(body);
 }
 
 function checkScanStatus() {

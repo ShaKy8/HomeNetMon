@@ -8,10 +8,11 @@ gate; the previous api/integration suites targeted routes that never existed.
 
 from datetime import datetime, timedelta
 from threading import Event, current_thread
+from types import SimpleNamespace
 
 import pytest
 
-from models import Alert, Configuration, Device, DeviceIpHistory, MonitoringData, db
+from models import Alert, Configuration, Device, DeviceIpHistory, DiscoveryRun, MonitoringData, db
 
 
 def _token(client):
@@ -131,7 +132,9 @@ class TestDevices:
             assert running['scan']['devices_processed'] is None
             assert running['scan']['started_at'].endswith('Z')
             assert running['scan']['updated_at'].endswith('Z')
+            assert running['scan']['phase_started_at'].endswith('Z')
             assert running['scan']['finished_at'] is None
+            assert running['recent_runs'] == []
             busy = client.post('/api/devices/scan-now', json={}, headers=_hdr(client))
             assert busy.status_code == 409
             assert busy.get_json()['scan']['scan_id'] == scan_id
@@ -148,7 +151,17 @@ class TestDevices:
         assert final['scan']['scan_id'] == scan_id
         assert final['scan']['phase'] == 'done'
         assert final['scan']['finished_at'].endswith('Z')
+        assert final['scan']['duration_seconds'] == pytest.approx(sum(final['scan']['phase_seconds'].values()), abs=0.006)
+        assert 'sweep' in final['scan']['phase_seconds']
+        assert final['recent_runs'] == [final['scan']]
+        assert final['typical_duration'] is None
+        assert final['last_success'] == (None if fail_second_device else final['scan'])
+        assert DiscoveryRun.query.count() == 1
         assert client.get('/api/devices/scan-status').get_json()['scan'] == final['scan']
+        monkeypatch.setattr(app, '_scanner', SimpleNamespace(is_scanning=False, scan_status=lambda: None))
+        after_restart = client.get('/api/devices/scan-status').get_json()
+        assert after_restart['scan'] == final['scan']
+        assert after_restart['last_success'] == final['last_success']
         started = [e['args'][0] for e in received if e['name'] == 'scan_started']
         assert [e['scan']['scan_id'] for e in started] == [scan_id]
         completed = [e['args'][0] for e in received if e['name'] == 'scan_completed']

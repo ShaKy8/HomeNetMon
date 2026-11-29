@@ -6,7 +6,7 @@ Where this file and the code disagree, the code is right: follow the code and co
 
 ## 1. What this project is
 
-HomeNetMon is a Flask + SQLAlchemy + Socket.IO web app that monitors the devices on one home or small-office subnet (a single `/24`). It discovers devices (kernel ARP table plus an nmap ping sweep), pings them on an interval, checks the internet link, port-scans on a schedule, raises alerts, sends notifications (ntfy push, email, webhook, Discord) and serves a server-rendered Bootstrap dashboard with live WebSocket updates. It is not meant for corporate networks. Current version: 2.11.0.
+HomeNetMon is a Flask + SQLAlchemy + Socket.IO web app that monitors the devices on one home or small-office subnet (a single `/24`). It discovers devices (kernel ARP table plus an nmap ping sweep), pings them on an interval, checks the internet link, port-scans on a schedule, raises alerts, sends notifications (ntfy push, email, webhook, Discord) and serves a server-rendered Bootstrap dashboard with live WebSocket updates. It is not meant for corporate networks. Current version: 2.12.0.
 
 Three properties shape every decision:
 
@@ -213,9 +213,10 @@ Precedence: a runtime `Configuration` row (written by the Settings page) beats `
 
 ### Data
 
-Models, all in `models.py`: `Device`, `DeviceIpHistory`, `MonitoringData`, `Alert`, `AlertSuppression`, `Configuration`, `ConfigurationHistory`, `InterfaceBandwidth`, `NotificationHistory`, `SecurityScan`, `SecurityEvent`, `PerformanceMetrics`, `WanCheck`.
+Models, all in `models.py`: `Device`, `DeviceIpHistory`, `DiscoveryRun`, `MonitoringData`, `Alert`, `AlertSuppression`, `Configuration`, `ConfigurationHistory`, `InterfaceBandwidth`, `NotificationHistory`, `SecurityScan`, `SecurityEvent`, `PerformanceMetrics`, `WanCheck`.
 
 - Tables are created by `db.create_all()` at start-up. There is no migration framework.
+- Discovery keeps active progress in the worker and saves terminal snapshots in `DiscoveryRun` after inventory writes. Timing uses a monotonic clock. The status API can restore the latest recorded outcome when a worker has just started.
 - Timestamps are naive UTC (`datetime.utcnow()`); serializers append `Z`. The local clock is used on purpose where a person thinks in local time (quiet hours, daily suppression windows).
 - `Device.ip_address` is unique and nullable (cleared when another MAC takes the address). `Device.status` is derived from `last_seen` and `constants.DEVICE_DOWN_AFTER_SECONDS`.
 - `Device.to_dict()` (one device) and `Device.to_dict_fast()` (lists, fed by `batch_get_device_data()`) must keep the same core keys; a test checks it.

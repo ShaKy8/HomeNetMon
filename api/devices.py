@@ -11,9 +11,11 @@ from core.error_handler import handle_errors, ValidationError, ResourceNotFoundE
 from core.validators import InputValidator, validate_request
 from models import db, Device, MonitoringData, Alert, DeviceIpHistory
 from monitoring.monitor import DeviceMonitor
+from services.discovery_history import recent_discovery
 from services.pagination import paginator, create_pagination_response
 from services.query_cache import get_cached_device_list, invalidate_device_cache
 from sqlalchemy import case
+from sqlalchemy.exc import SQLAlchemyError
 
 logger = logging.getLogger(__name__)
 
@@ -896,7 +898,7 @@ def scan_network():
     return jsonify({
         'success': True,
         'message': 'Network scan started',
-        'estimated_duration': 120,
+        'estimated_duration': None,
         'scan_id': scan['scan_id'],
         'scan': scan,
     }), 200
@@ -937,7 +939,7 @@ def reclassify_devices():
 @create_endpoint_limiter('relaxed')
 @handle_errors()
 def get_scan_status():
-    """Get the active or most recent discovery scan in the current worker."""
+    """Get device discovery status, recent outcomes, and measured scan timing."""
     # Get scanner instance from app
     scanner = current_app._scanner if hasattr(current_app, '_scanner') else None
 
@@ -948,8 +950,20 @@ def get_scan_status():
             'message': 'Scanner not available'
         }), 200
 
+    try:
+        history = recent_discovery()
+    except SQLAlchemyError:
+        db.session.rollback()
+        logger.exception('Could not read discovery history')
+        history = {}
+    scan = scanner.scan_status()
+    runs = history.get('recent_runs')
+    if runs and (scan is None or scan['scan_id'] == runs[0]['scan_id']):
+        scan = runs[0]
+
     return jsonify({
         'scan_in_progress': scanner.is_scanning,
         'timestamp': datetime.utcnow().isoformat() + 'Z',
-        'scan': scanner.scan_status(),
+        'scan': scan,
+        **history,
     }), 200

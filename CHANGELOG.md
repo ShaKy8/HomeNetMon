@@ -4,6 +4,15 @@ All notable changes to HomeNetMon will be documented in this file.
 
 ## [Unreleased]
 
+## [2.12.0] - 2026-11-29
+
+### Added
+- Overview keeps the last successful discovery through service restarts and shows recent outcomes,
+  measured phase durations, and the duration range from recent successful scans.
+
+### Fixed
+- Discovery excludes printers and configured addresses before the network sweep sends probes.
+
 ## [2.11.0] - 2026-11-29
 
 ### Fixed

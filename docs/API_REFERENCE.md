@@ -34,7 +34,7 @@ DATABASE_URL=sqlite:///:memory: venv/bin/python scripts/generate_api_reference.p
 | `POST` | `/api/devices/ping-all` | Ping all monitored devices Rate limit tier: intensive. |
 | `POST` | `/api/devices/reclassify` | Re-run device type classification. Body {"all": true} redoes every auto-classified device; default is only devices still typed 'unknown'. User-set types on the device page are kept because they are never 'unknown'. Rate limit tier: strict. |
 | `POST` | `/api/devices/scan-now` | Trigger a manual network scan with progress updates Rate limit tier: critical. |
-| `GET` | `/api/devices/scan-status` | Get the active or most recent discovery scan in the current worker. Rate limit tier: relaxed. |
+| `GET` | `/api/devices/scan-status` | Get device discovery status, recent outcomes, and measured scan timing. Rate limit tier: relaxed. |
 | `GET` | `/api/devices/types` | Get all device types Rate limit tier: relaxed. |
 | `DELETE` | `/api/devices/{device_id}` | Delete a device Rate limit tier: strict. |
 | `GET` | `/api/devices/{device_id}` | Get specific device details Rate limit tier: relaxed. |

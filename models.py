@@ -1327,6 +1327,17 @@ class WanCheck(db.Model):
         }
 
 
+class DiscoveryRun(db.Model):
+    """Aggregate outcome of a finished device discovery run."""
+    __tablename__ = 'discovery_runs'
+
+    id = db.Column(db.Integer, primary_key=True)
+    finished_at = db.Column(db.DateTime, nullable=False, index=True)
+    network_range = db.Column(db.String(64))
+    status = db.Column(db.String(12), nullable=False)
+    snapshot = db.Column(db.JSON, nullable=False)
+
+
 # Retention (deleting old rows from the time-series tables) is handled by
 # services/retention.py on a schedule -- never from insert hooks.
 

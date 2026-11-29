@@ -7,9 +7,12 @@ count, and the header indicates whether live updates are connected.
 
 - Internet, gateway, critical devices and monitor health are shown independently. **Needs attention** links to
   the affected device or filtered alert inbox. **Reload data** refreshes the view without a probe.
-- **Discover devices** shows the server phase, elapsed time and final counts. A sweep failure can still
-  produce partial results from the neighbor table. Reopening the page restores the latest result from
-  the running worker.
+- **Discover devices** shows the server phase and elapsed time. The last successful result stays visible
+  during another run and after a service restart. A sweep failure can still produce partial results from
+  the neighbor table. Printers and configured exclusions are omitted from active discovery probes.
+- **Recent discovery runs** shows the last five recorded outcomes and phase timings for the latest run.
+  The duration range appears after three successful runs on the configured subnet and uses up to ten
+  recent successes. History is kept for 90 days. The latest success stays available even after 90 days.
 
 ## Devices (`/devices`)
 

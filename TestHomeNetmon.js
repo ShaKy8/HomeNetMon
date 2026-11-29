@@ -132,6 +132,107 @@ test.describe('Dashboard', () => {
     expect(starts).toBe(1);
   });
 
+  test('discovery history preserves the last success through newer runs and an offline fetch', async ({ page }) => {
+    const stamp = '2026-11-29T18:10:00Z';
+    let lastSuccess = {
+      scan_id: 41, status: 'completed', finished_at: '2026-11-28T18:04:00Z',
+      devices_found: 0, new_devices: 0, duration_seconds: 240, phase_seconds: {sweep: 200, merge: 0},
+    };
+    let recentRuns = [lastSuccess,
+      {...lastSuccess, scan_id: 40, finished_at: '2026-11-27T18:06:05Z', duration_seconds: 365},
+      {...lastSuccess, scan_id: 39, finished_at: '2026-11-26T18:05:00Z', duration_seconds: 300}];
+    let scan = null;
+    let online = true;
+    await page.route('**/api/devices/scan-status', route => online ? route.fulfill({json: {
+      timestamp: stamp, scan, last_success: lastSuccess, recent_runs: recentRuns,
+      typical_duration: {min_seconds: 240, max_seconds: 365, sample_count: 3},
+    }}) : route.fulfill({status: 503, json: {}}));
+
+    await page.goto('/');
+    const lastSuccessRow = page.locator('#scan-last-success');
+    const finished = await page.evaluate(value => new Date(value).toLocaleString([], {
+      dateStyle: 'medium', timeStyle: 'short',
+    }), lastSuccess.finished_at);
+    await expect(lastSuccessRow).toContainText(`${finished} · 0 found · 0 new`);
+    await expect(page.locator('#scan-phase-text')).toHaveText('No discovery running');
+    await expect(page.locator('#scan-duration-range')).toHaveText('Recorded duration range · 4 min 0 sec to 6 min 5 sec from 3 successful runs');
+    await page.getByText('Recent discovery runs', {exact: true}).click();
+    const runs = page.locator('#scan-history-runs li');
+    await expect(runs).toHaveCount(3);
+    await expect(runs.first()).toContainText('Discovery complete');
+    await expect(page.locator('#scan-history-phases')).toContainText('Network sweep 3 min 20 sec · Merge results 0 sec');
+
+    scan = {scan_id: 42, status: 'running', phase: 'process', phase_label: 'Processing devices',
+      started_at: '2026-11-29T18:00:00Z', devices_found: 3, devices_processed: 1, new_devices: 0};
+    await page.evaluate(() => window['checkScanStatus']());
+    await expect(page.locator('#scan-status')).toHaveText('1 of 3 devices processed');
+    await expect(page.locator('#scan-results')).toBeHidden();
+    await expect(lastSuccessRow).toBeVisible();
+
+    scan = {...scan, status: 'failed', finished_at: stamp, message: 'Discovery could not save results.'};
+    recentRuns = [scan, ...recentRuns];
+    await page.evaluate(() => window['checkScanStatus']());
+    await expect(page.locator('#scan-phase-text')).toHaveText('Discovery failed');
+    await expect(page.locator('#scan-status')).toHaveText('Discovery could not save results.');
+    await expect(lastSuccessRow).toBeVisible();
+    await expect(runs.first()).toContainText('Discovery failed');
+    await expect(runs.first()).not.toContainText('found');
+
+    scan = {...scan, scan_id: 43, status: 'partial', message: 'Sweep failed. Neighbor-table results only.',
+      duration_seconds: 23, phase_seconds: {neighbor_table: 0.2, sweep: 21}};
+    recentRuns = [scan, ...recentRuns];
+    await page.evaluate(() => window['checkScanStatus']());
+    await expect(page.locator('#scan-status')).toHaveText('Sweep failed. Neighbor-table results only.');
+    await expect(page.locator('#scan-results')).toContainText('3 found · 0 new');
+    await expect(lastSuccessRow).toBeVisible();
+    await expect(runs.first()).toContainText('Partial discovery');
+    await expect(runs.first()).toContainText('3 found · 0 new · 23 sec');
+    await expect(page.locator('#scan-history-phases')).toContainText('Neighbor table 0.2 sec · Network sweep 21 sec');
+
+    online = false;
+    await page.evaluate(() => window['checkScanStatus']());
+    await expect(page.locator('#scan-status')).toContainText('last known state');
+    await expect(lastSuccessRow).toBeVisible();
+    await expect(runs.first()).toContainText('Partial discovery');
+
+    online = true;
+    scan = lastSuccess = {...lastSuccess, scan_id: 44, finished_at: stamp};
+    recentRuns = [scan, ...recentRuns].slice(0, 5);
+    await page.evaluate(() => window['checkScanStatus']());
+    await expect(page.locator('#scan-results')).toContainText('0 found · 0 new');
+    await expect(lastSuccessRow).toBeHidden();
+    const latestFinish = await page.evaluate(value => new Date(value).toLocaleString([], {
+      dateStyle: 'medium', timeStyle: 'short',
+    }), stamp);
+    await expect(page.locator('#scan-status')).toHaveText(`Finished ${latestFinish}`);
+
+    await page.setViewportSize({width: 390, height: 844});
+    await page.addInitScript(() => localStorage.setItem('homenetmon-theme', 'dark'));
+    await page.reload();
+    await expect(page.locator('html')).toHaveAttribute('data-bs-theme', 'dark');
+    await page.getByText('Recent discovery runs', {exact: true}).click();
+    await expect(runs).toHaveCount(5);
+    await expect(page.locator('#scan-history-phases')).toBeVisible();
+    expect(await page.locator('#discovery').evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1)).toBeTruthy();
+  });
+
+  test('discovery history distinguishes a small sample from an older response', async ({ page }) => {
+    let history = {last_success: null, recent_runs: [], typical_duration: null};
+    await page.route('**/api/devices/scan-status', route => route.fulfill({json: {scan: null, ...history}}));
+
+    await page.goto('/');
+    await page.getByText('Recent discovery runs', {exact: true}).click();
+    await expect(page.locator('#scan-duration-range')).toHaveText('More successful runs are needed to show a duration range.');
+    await expect(page.getByText('No discovery runs recorded yet.')).toBeVisible();
+    await expect(page.locator('#scan-last-success')).toBeHidden();
+
+    history = {};
+    await page.evaluate(() => window['checkScanStatus']());
+    await expect(page.getByText('Discovery history is unavailable.')).toBeVisible();
+    await expect(page.locator('#scan-duration-range')).toBeHidden();
+    await expect(page.getByRole('button', {name: 'Discover devices'})).toBeEnabled();
+  });
+
   test('reload data sends no probe', async ({ page }) => {
     const apiWrites = [];
     page.on('request', request => {

@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from manuf import manuf
 from models import db, Device, DeviceIpHistory, Configuration
 from config import Config
+from services.discovery_history import record_run
 from services.push_notifications import push_service
 from monitoring.notification_policy import NotificationPolicy
 
@@ -50,15 +51,31 @@ class NetworkScanner:
         snapshot = self._scan_status
         return snapshot.copy() if snapshot is not None else None
 
-    def _update_scan_status(self, **changes):
-        # Publish complete snapshots so readers never see a half-written phase change.
+    def _next_scan_status(self, **changes):
+        # Build a new snapshot so readers never see a half-written phase change.
+        previous = self._scan_status
         timestamp = datetime.utcnow().isoformat() + 'Z'
-        self._scan_status = {**self._scan_status, **changes, 'updated_at': timestamp}
-        return self._scan_status
+        if changes.get('phase', previous['phase']) != previous['phase']:
+            now = time.monotonic()
+            durations = previous['phase_seconds'].copy()
+            phase = previous['phase']
+            durations[phase] = round(durations.get(phase, 0) + now - self._phase_started, 3)
+            self._phase_started = now
+            changes.update(phase_seconds=durations, phase_started_at=timestamp)
+            if changes.get('finished_at'):
+                changes['duration_seconds'] = round(now - self._scan_started, 3)
+        return {**previous, **changes, 'updated_at': timestamp}
 
     def _finish_scan(self, status, label, message=None, **counts):
-        self._update_scan_status(status=status, phase='done', phase_label=label, message=message,
-                                 finished_at=datetime.utcnow().isoformat() + 'Z', **counts)
+        snapshot = self._next_scan_status(status=status, phase='done', phase_label=label, message=message,
+                                          finished_at=datetime.utcnow().isoformat() + 'Z', **counts)
+        if self.app:
+            try:
+                with self.app.app_context():
+                    record_run(snapshot, self._scan_range)
+            except Exception:
+                logger.exception('Could not save discovery history')
+        self._scan_status = snapshot
 
     def _emit_scan_event(self, event, **data):
         try:
@@ -69,8 +86,8 @@ class NetworkScanner:
             logger.error(f"Error emitting {event}: {e}")
 
     def _emit_scan_progress(self, phase, progress, stage, devices_found=0, new_devices=0, *, devices_processed=None):
-        self._update_scan_status(phase=phase, phase_label=stage, devices_found=devices_found, new_devices=new_devices,
-                                 devices_processed=devices_processed)
+        self._scan_status = self._next_scan_status(phase=phase, phase_label=stage, devices_found=devices_found,
+                                                  new_devices=new_devices, devices_processed=devices_processed)
         self._emit_scan_event('scan_progress', progress=progress, stage=stage,
                               devices_found=devices_found, new_devices=new_devices)
 
@@ -268,88 +285,37 @@ class NetworkScanner:
         return False
 
     def _get_excluded_device_ips(self):
-        """Get list of device IPs that should be excluded from nmap scanning"""
-        excluded_ips = []
-        try:
-            with self.app.app_context():
-                # Get printers and other sensitive device types
-                sensitive_types = ['printer']
-
-                # Query for devices with sensitive types
-                sensitive_devices = Device.query.filter(
-                    Device.device_type.in_(sensitive_types)
-                ).all()
-
-                for device in sensitive_devices:
-                    if device.ip_address:
-                        excluded_ips.append(device.ip_address)
-                        logger.debug(f"Excluding {device.device_type} device from nmap scan: {device.ip_address}")
-
-                # Also check for user-configured exclusions
-                excluded_config = self.get_config_value('scan_excluded_ips', '')
-                if excluded_config:
-                    # Parse comma-separated IP list
-                    for ip in excluded_config.split(','):
-                        ip = ip.strip()
-                        if ip and ip not in excluded_ips:
-                            excluded_ips.append(ip)
-                            logger.debug(f"Excluding user-configured IP from nmap scan: {ip}")
-
-        except Exception as e:
-            logger.error(f"Error getting excluded device IPs: {e}")
-
-        return excluded_ips
-
-    def _get_scan_targets_excluding_ips(self, network_range, excluded_ips):
-        """Generate scan targets from network range while excluding specific IPs"""
-        scan_targets = []
-        try:
-            import ipaddress
-
-            # Parse the network range
-            network = ipaddress.IPv4Network(network_range, strict=False)
-
-            # For small networks (< 50 hosts), scan individual IPs
-            # For larger networks, use subnet exclusion where possible
-            if network.num_addresses <= 50:
-                # Generate individual IP list, excluding the ones we want to skip
-                for ip in network.hosts():
-                    ip_str = str(ip)
-                    if ip_str not in excluded_ips:
-                        scan_targets.append(ip_str)
-            else:
-                # For larger networks, use the full range and rely on nmap's built-in exclusion
-                # This is less precise but more efficient for large networks
-                scan_targets.append(network_range)
-                logger.warning(f"Large network detected ({network.num_addresses} addresses), using range scan with post-processing exclusion")
-
-        except Exception as e:
-            logger.error(f"Error processing network range exclusions: {e}")
-            # Fallback to original network range
-            scan_targets.append(network_range)
-
-        return scan_targets
+        """Read printer and configured exclusions without falling back to unprotected dispatch."""
+        with self.app.app_context():
+            addresses = [device.ip_address for device in Device.query.filter_by(device_type='printer').all()
+                         if device.ip_address]
+            configured = Configuration.get_value('scan_excluded_ips', '') or ''
+        addresses.extend(configured.replace('\n', ',').split(','))
+        return {ipaddress.ip_address(value.strip()) for value in addresses if value.strip()}
 
     def nmap_scan(self, network_range):
         """Perform nmap scan to discover devices, excluding sensitive devices like printers"""
         devices = []
         try:
-            # Get list of printer IPs to exclude from nmap scanning
-            excluded_ips = self._get_excluded_device_ips()
+            network = ipaddress.IPv4Network(network_range, strict=False)
+            configured_exclusions = self._get_excluded_device_ips()
+            excluded_ips = {str(address) for address in configured_exclusions if address in network}
 
+            is_cidr = '/' in network_range
+            scan_hosts = str(network) if is_cidr else str(network.network_address)
+            if configured_exclusions and is_cidr and network.num_addresses <= 50:
+                # Keep the prior usable-host scope for small networks, including /31 and /32.
+                usable_hosts = [str(address) for address in network.hosts() if str(address) not in excluded_ips]
+                scan_hosts = ' '.join(usable_hosts)
+
+            if not scan_hosts or len(excluded_ips) == network.num_addresses:
+                logger.info("All devices in network range are excluded, skipping nmap scan")
+                return devices
+
+            arguments = '-sn -T2 --max-rtt-timeout 2000ms --max-retries 1'
             if excluded_ips:
-                logger.info(f"Excluding {len(excluded_ips)} sensitive devices from nmap scan: {', '.join(excluded_ips)}")
-
-            # If we have devices to exclude, we need to scan individual IPs or subnets
-            if excluded_ips and '/' in network_range:
-                # Parse network range and exclude specific IPs
-                scan_targets = self._get_scan_targets_excluding_ips(network_range, excluded_ips)
-                if not scan_targets:
-                    logger.info("All devices in network range are excluded, skipping nmap scan")
-                    return devices
-                scan_hosts = ','.join(scan_targets)
-            else:
-                scan_hosts = network_range
+                logger.info(f"Excluding {len(excluded_ips)} sensitive devices before nmap scan")
+                arguments += ' --exclude ' + ','.join(sorted(excluded_ips))
 
             logger.info(f"Starting gentle nmap scan of network (excluding sensitive devices)")
 
@@ -358,7 +324,7 @@ class NetworkScanner:
             # -T2: Polite timing (slower but less aggressive)
             # --max-rtt-timeout 2000ms: Allow slower devices more time to respond
             # --max-retries 1: Reduce retries to minimize network traffic
-            scan_result = self.nm.scan(hosts=scan_hosts, arguments='-sn -T2 --max-rtt-timeout 2000ms --max-retries 1')
+            scan_result = self.nm.scan(hosts=scan_hosts, arguments=arguments)
 
             for host in scan_result['scan']:
                 host_info = scan_result['scan'][host]
@@ -553,6 +519,8 @@ class NetworkScanner:
         if not self._scan_lock.acquire(blocking=False):
             return False
         timestamp = datetime.utcnow().isoformat() + 'Z'
+        self._scan_started = self._phase_started = time.monotonic()
+        self._scan_range = None
         accepted = self._scan_status = {
             'scan_id': time.time(),
             'status': 'running',
@@ -561,7 +529,10 @@ class NetworkScanner:
             'phase_label': 'Starting discovery',
             'started_at': timestamp,
             'updated_at': timestamp,
+            'phase_started_at': timestamp,
             'finished_at': None,
+            'phase_seconds': {},
+            'duration_seconds': None,
             'devices_found': 0,
             'new_devices': 0,
             'devices_processed': None,
@@ -630,6 +601,7 @@ class NetworkScanner:
 
         # Get network range from database configuration
         network_range = self.get_config_value('network_range', Config.NETWORK_RANGE)
+        self._scan_range = network_range
         logger.info(f"Using network range: {network_range}")
 
         # Get devices from ARP table (faster). The ARP cache also holds
@@ -643,8 +615,8 @@ class NetworkScanner:
         self._emit_scan_progress('sweep', 30, 'Sweeping the network', len(arp_devices))
         nmap_devices = self.nmap_scan(network_range)
         if self._stop_event.is_set():
-            # request_stop: the sweep was cut short, so record and announce nothing
-            logger.info("Network scan interrupted by a stop: nothing recorded")
+            # The sweep was cut short, so skip inventory updates and notifications.
+            logger.info("Network scan interrupted by a stop: no inventory changes")
             return
         logger.info(f"Found {len(nmap_devices)} devices with nmap scan")
         self._emit_scan_progress('merge', 60, 'Merging scan results', len(nmap_devices))
