@@ -33,6 +33,11 @@ document.addEventListener('DOMContentLoaded', function() {
         if (localStorage.getItem('advancedMode') === 'true') toggleAdvancedPanel();
     } else {
         document.getElementById('scan-network').addEventListener('click', scanNetwork);
+        document.getElementById('overview-mark-checked').addEventListener('click', markOverviewChecked);
+        try {
+            const stored = localStorage.getItem(overviewCheckKey);
+            if (isOverviewTimestamp(stored)) overviewCheckedAt = stored;
+        } catch { /* Overview works when browser storage is unavailable. */ }
         checkScanStatus();
     }
     reloadDashboard();
@@ -81,7 +86,10 @@ function initializeSocket() {
     const subscribe = () => socket.emit('subscribe_to_updates', { types });
     socket.on('connect', function() {
         subscribe();
-        if (!inventoryView) checkScanStatus();
+        if (!inventoryView) {
+            checkScanStatus();
+            if (overviewSnapshot !== undefined) loadOverview();
+        }
     });
     if (socket.connected) subscribe();
     socket.on('monitoring_summary', handleMonitoringSummary);
@@ -100,7 +108,12 @@ function initializeSocket() {
         gateway: {ip: data.gateway_ip, up: data.gateway_up},
         internet: {target: data.target, up: data.internet_up},
     }));
-    socket.on('alert_update', debounce(loadSummary, 1000));
+    socket.on('alert_update', debounce(() => {
+        if (!document.hidden) {
+            loadSummary();
+            loadOverview();
+        }
+    }, 1000));
 }
 
 // Translate the monitor's per-ping event into a partial device record.
@@ -267,6 +280,46 @@ let latestSummary;
 let wanState;
 let monitorStatus;
 let issueSignature;
+const overviewCheckKey = 'homenetmon-overview-checked-at';
+let overviewCheckedAt;
+let overviewSnapshot;
+let overviewRequestId = 0;
+
+function isOverviewTimestamp(value) {
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/.test(value)) return false;
+    const date = new Date(value);
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 19) === value.slice(0, 19);
+}
+
+async function loadOverview() {
+    const requestId = ++overviewRequestId;
+    const query = overviewCheckedAt ? `?${new URLSearchParams({since: overviewCheckedAt})}` : '';
+    let result = null;
+    try {
+        const response = await fetch(`/api/monitoring/overview${query}`, {cache: 'no-store'});
+        if (!response.ok) throw new Error();
+        const data = await response.json();
+        if (Array.isArray(data?.issues) && isOverviewTimestamp(data.as_of)) result = data;
+    } catch { /* The existing health checks remain visible. */ }
+    if (requestId !== overviewRequestId) return;
+    overviewSnapshot = result;
+    renderOverview();
+    renderOverviewChanges();
+}
+
+function markOverviewChecked() {
+    if (!overviewSnapshot) return;
+    document.getElementById('overview-mark-checked').disabled = true;
+    overviewCheckedAt = overviewSnapshot.as_of;
+    const status = document.getElementById('overview-check-status');
+    try {
+        localStorage.setItem(overviewCheckKey, overviewCheckedAt);
+        status.textContent = 'Marked checked in this browser.';
+    } catch {
+        status.textContent = 'Marked checked for this visit. Browser storage is unavailable.';
+    }
+    loadOverview();
+}
 
 async function loadSummary() {
     try {
@@ -323,6 +376,124 @@ function checkedTime(value) {
     return Number.isNaN(time.getTime()) ? '' : time.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
 }
 
+function localDateTime(value) {
+    const timestamp = Date.parse(value);
+    return Number.isFinite(timestamp) ? new Date(timestamp).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}) : '';
+}
+
+function overviewAlertLink({alert_id, device_id, alert_type}, status, exact = true, hours) {
+    const params = new URLSearchParams();
+    if (exact && alert_id) params.set('alert_id', alert_id);
+    if (device_id) params.set('device_id', device_id);
+    if (alert_type) params.set('alert_type', alert_type);
+    params.set('status', status);
+    if (hours) params.set('hours', hours);
+    return `/alerts?${params}`;
+}
+
+function overviewLink(label, href) {
+    const link = document.createElement('a');
+    link.textContent = label;
+    link.href = href;
+    return link;
+}
+
+function renderOverviewRows(list, entries) {
+    list.replaceChildren(...entries.map(({label, detail, href, meta, urgent, actions = []}) => {
+        const row = document.createElement('li');
+        row.append(href ? overviewLink(label, href) : document.createTextNode(label));
+        if (meta) {
+            const text = document.createElement('small');
+            if (urgent) text.dataset.tone = 'attention';
+            else text.className = 'overview-muted';
+            text.textContent = meta;
+            row.append(text);
+        }
+        if (detail) {
+            const text = document.createElement('span');
+            text.className = 'overview-muted';
+            text.textContent = detail;
+            row.append(text);
+        }
+        if (actions.length) {
+            const links = document.createElement('span');
+            links.className = 'overview-issue-links small';
+            links.append(...actions.map(([label, href]) => overviewLink(label, href)));
+            row.append(links);
+        }
+        return row;
+    }));
+}
+
+const changeLabels = {
+    problems: ['problem report', 'problem reports'],
+    recoveries: ['recovery', 'recoveries'],
+    devices: ['device change', 'device changes'],
+};
+
+function renderOverviewChanges() {
+    const groups = document.getElementById('overview-change-groups');
+    const label = document.getElementById('overview-changes-window');
+    const mark = document.getElementById('overview-mark-checked');
+    const changes = overviewSnapshot?.changes;
+    const available = changes && Object.keys(changeLabels).every(key =>
+        Number.isInteger(changes[key]?.count) && Array.isArray(changes[key].items));
+    groups.hidden = !available;
+    mark.disabled = !available;
+    if (!available) {
+        label.textContent = 'Recent activity is unavailable.';
+        return;
+    }
+    label.textContent = overviewSnapshot.capped ? `Past 30 days · Since ${localDateTime(overviewSnapshot.since)}` :
+        overviewCheckedAt ? `Since ${localDateTime(overviewSnapshot.since)}` : 'Past 24 hours';
+    for (const [key, [singular, plural]] of Object.entries(changeLabels)) {
+        const group = changes[key];
+        const count = group.count;
+        document.getElementById(`overview-change-${key}-title`).textContent = `${count} ${count === 1 ? singular : plural}`;
+        const rows = group.items.slice(0, 3).map(item => ({
+            label: [item.title, item.device_name].filter(Boolean).join(' · '),
+            detail: key === 'devices' && item.alert_type === null ? item.message : '',
+            href: item.alert_id ? overviewAlertLink(item, 'all') : item.device_id ? `/device/${Number(item.device_id)}` : null,
+            meta: [localDateTime(item.happened_at), item.count > 1 ? `${item.count} reports` : ''].filter(Boolean).join(' · '),
+        }));
+        renderOverviewRows(document.getElementById(`overview-change-${key}-items`), rows);
+    }
+}
+
+function renderConnectivity(activeType, checkedAt) {
+    const panel = document.getElementById('overview-connectivity');
+    panel.hidden = !activeType;
+    if (!activeType) return;
+    const signal = up => up === true ? 'reachable' : up === false ? 'unreachable' : 'unknown';
+    const age = formatLastSeen(checkedAt);
+    document.getElementById('overview-connectivity-check').textContent =
+        `Gateway ${signal(wanState.gateway?.up)} · Internet ${signal(wanState.internet?.up)} · Checked ${age === 'Just now' ? 'just now' : age}`;
+    const recorded = overviewSnapshot?.connectivity;
+    const matching = recorded && (recorded.alert_type === activeType ||
+        recorded.alert_type === 'wan_down' && wanState.internet?.up === false);
+    const alert = document.getElementById('overview-connectivity-alert');
+    alert.hidden = !matching;
+    if (matching) {
+        alert.href = overviewAlertLink(recorded, 'all');
+        alert.textContent = `${recorded.alert_type === 'gateway_down' ? 'Gateway' : 'Internet'} alert · Recorded at ${localDateTime(recorded.started_at)}`;
+    }
+    const heading = document.getElementById('overview-connectivity-related-title');
+    const list = document.getElementById('overview-connectivity-related');
+    const related = matching && recorded.related_devices?.length;
+    heading.hidden = list.hidden = !related;
+    if (!related) return;
+    heading.textContent = `${recorded.related_count} possible related device ${recorded.related_count === 1 ? 'alert' : 'alerts'} close in time`;
+    list.replaceChildren(...recorded.related_devices.slice(0, 3).map(device => {
+        const row = document.createElement('li');
+        row.append(overviewLink(device.name || 'Device offline', overviewAlertLink({
+            alert_id: device.alert_id, device_id: device.id, alert_type: 'device_down',
+        }, 'all')));
+        const time = localDateTime(device.at);
+        if (time) row.append(` · ${time}`);
+        return row;
+    }));
+}
+
 function setSignal(id, label, tone, timeId, time) {
     const signal = document.getElementById(id);
     signal.textContent = label;
@@ -334,15 +505,16 @@ function renderOverview() {
     if (inventoryView) return;
     const checked = checkedTime(wanState?.last_check);
     const wanTime = checked ? `Checked at ${checked}` : '';
-    const stale = checked && wanState.check_interval &&
-        Date.now() - Date.parse(wanState.last_check) > 3 * wanState.check_interval * 1000;
+    const stale = checked && Date.now() - Date.parse(wanState.last_check) > 3000 * (wanState.check_interval || 60);
+    const currentType = !checked || stale ? null : wanState.gateway?.up === false ? 'gateway_down' :
+        wanState.internet?.up === false ? 'wan_down' : null;
     for (const [label, id, up] of [
         ['Internet', 'hero-internet', wanState?.internet?.up],
         ['Gateway', 'overview-gateway', wanState?.gateway?.up],
     ]) {
-        const value = stale ? 'Check is stale' : up === true ? 'Reachable' : up === false ? 'Unreachable' :
+        const value = stale ? 'Check is stale' : checked ? up === true ? 'Reachable' : up === false ? 'Unreachable' : 'Status unknown' :
             wanState === undefined ? 'Checking…' : wanState === null ? 'Status unavailable' : 'No checks yet';
-        setSignal(id, value, stale || up === false ? 'attention' : up === true ? 'good' : '',
+        setSignal(id, value, stale || (checked && up === false) ? 'attention' : checked && up === true ? 'good' : '',
             `overview-${label.toLowerCase()}-time`, wanTime);
     }
     const criticalTotal = latestSummary?.critical_devices;
@@ -358,55 +530,75 @@ function renderOverview() {
         monitorStatus?.healthy ? 'good' : monitorStatus ? 'attention' : '',
         'overview-monitor-time', monitorTime ? `Checked at ${monitorTime}` : '');
 
+    const groups = overviewSnapshot?.issues.slice(0, 5) || [];
+    const critical = latestSummary?.critical_attention?.slice(0, 3) || [];
     const issues = [];
     if (stale) {
-        issues.push(['Internet checks are stale', 'No recent result from the internet monitor.', '/about']);
-    } else if (wanState?.gateway?.up === false) {
-        issues.push(['Gateway is unreachable', 'The last local gateway check failed.',
-            '/alerts?alert_type=gateway_down']);
-    } else if (wanState?.internet?.up === false) {
-        issues.push(['Internet check failed', wanState.gateway?.up ? 'The local gateway still responds.' :
-            'The external check did not respond.', '/alerts?alert_type=wan_down']);
+        issues.push({label: 'Internet checks are stale', detail: 'No recent result from the internet monitor.', href: '/about'});
+    } else if (currentType && !groups.some(group => group.alert_type === currentType)) {
+        const gateway = currentType === 'gateway_down';
+        issues.push({label: gateway ? 'Gateway is unreachable' : 'Internet check failed',
+            detail: gateway ? 'The last local gateway check failed.' : wanState.gateway?.up === true ?
+                'The local gateway still responds.' : 'The external check did not respond.', href: `/alerts?alert_type=${currentType}`});
     }
     if (monitorStatus && !monitorStatus.healthy) {
-        issues.push(['Some background checks are stale', 'Review service health for the affected checks.', '/about']);
+        issues.push({label: 'Some background checks are stale', detail: 'Review service health for the affected checks.', href: '/about'});
     }
-    for (const device of latestSummary?.critical_attention?.slice(0, 3) || []) {
-        issues.push([device.name, device.last_seen ? `Critical device · last seen ${formatLastSeen(device.last_seen)}` :
-            'Critical device · no check received', `/device/${Number(device.id)}`]);
+
+    for (const group of groups) {
+        const first = localDateTime(group.first_at);
+        const latest = localDateTime(group.last_at);
+        const repeated = group.count > 1;
+        const recurring = group.recent_count > 1;
+        const actions = [];
+        if ((repeated || recurring) && group.alert_id) actions.push(['Latest alert', overviewAlertLink(group, 'active')]);
+        if (group.alert_type === 'device_down' && critical.some(device => device.id === group.device_id)) {
+            actions.push(['Device details', `/device/${Number(group.device_id)}`]);
+        }
+        const connectionRecovered = checked && !stale && (group.alert_type === 'gateway_down' && wanState.gateway?.up === true ||
+            group.alert_type === 'wan_down' && wanState.internet?.up === true);
+        const severity = group.severity || '';
+        const meta = [severity ? `${severity[0].toUpperCase()}${severity.slice(1)}` : '',
+            repeated ? `${group.count} open alerts` : '',
+            recurring ? `${group.recent_count} reports in 7 days` : '',
+            group.acknowledged ? 'Acknowledged' : '', first && first !== latest ? `First ${first}` : '',
+            latest ? `${first && first !== latest ? 'Latest' : 'Reported'} ${latest} (${formatLastSeen(group.last_at).toLowerCase()})` : '',
+            connectionRecovered ? 'Latest connection check passed' : '',
+        ].filter(Boolean).join(' · ');
+        const href = recurring && !repeated ? overviewAlertLink(group, 'all', false, 168) :
+            overviewAlertLink(group, 'active', !repeated);
+        issues.push({label: [group.title, group.device_name].filter(Boolean).join(' · '), detail: group.message,
+            href, meta, actions, urgent: ['critical', 'high', 'warning'].includes(severity)});
     }
-    if (latestSummary?.active_alerts) {
+    for (const device of critical) {
+        if (groups.some(group => group.alert_type === 'device_down' && group.device_id === device.id)) continue;
+        issues.push({label: device.name, detail: device.last_seen ? `Critical device · last seen ${formatLastSeen(device.last_seen)}` :
+            'Critical device · no check received', href: `/device/${Number(device.id)}`});
+    }
+    if (!overviewSnapshot && latestSummary?.active_alerts) {
         const count = latestSummary.active_alerts;
-        issues.push([`${count} unresolved ${count === 1 ? 'alert' : 'alerts'}`, 'Review the alert inbox.', '/alerts']);
+        issues.push({label: `${count} unresolved ${count === 1 ? 'alert' : 'alerts'}`, detail: 'Review the alert inbox.', href: '/alerts'});
     }
 
     const list = document.getElementById('overview-issues');
     const signature = JSON.stringify(issues);
     if (signature !== issueSignature) {
         issueSignature = signature;
-        const fragment = document.createDocumentFragment();
-        for (const [label, detail, href] of issues) {
-            const row = document.createElement('li');
-            const link = document.createElement('a');
-            link.href = href;
-            link.textContent = label;
-            const text = document.createElement('span');
-            text.className = 'overview-muted';
-            text.textContent = detail;
-            row.append(link, text);
-            fragment.append(row);
-        }
-        list.replaceChildren(fragment);
+        renderOverviewRows(list, issues);
     }
+    const more = document.getElementById('overview-issues-more');
+    more.hidden = !(overviewSnapshot?.issue_count > groups.length);
+    if (!more.hidden) more.textContent = `Showing ${groups.length} of ${overviewSnapshot.issue_count} alert groups.`;
+    renderConnectivity(currentType, wanState?.last_check);
     const headline = document.getElementById('overview-summary-line');
     const empty = document.getElementById('overview-issues-empty');
     empty.hidden = issues.length > 0;
-    const ready = [wanState, monitorStatus, latestSummary].every(value => value !== undefined);
-    const healthy = ready && monitorStatus?.healthy && wanState?.gateway?.up === true && wanState.internet?.up === true &&
+    const ready = [wanState, monitorStatus, latestSummary, overviewSnapshot].every(value => value !== undefined);
+    const healthy = ready && checked && !stale && monitorStatus?.healthy && wanState?.gateway?.up === true && wanState.internet?.up === true &&
         criticalTotal === criticalUp && Number.isInteger(criticalTotal);
     headline.textContent = issues.length ? 'Review the items that need attention.' :
         healthy ? 'No issues need attention.' : ready ? 'Some checks are unavailable.' : 'Checking network health…';
-    empty.textContent = healthy ? 'Current checks have no unresolved findings.' :
+    empty.textContent = healthy ? 'Current checks have no problems to review.' :
         ready ? 'An unavailable check can’t confirm the current state.' : 'Waiting for health checks.';
 }
 
@@ -751,7 +943,7 @@ async function reloadDashboard() {
     button.disabled = true;
     try {
         await Promise.allSettled(inventoryView ? [loadSummary(), loadDevices(), loadWan()] :
-            [loadSummary(), loadWan(), loadMonitorHealth()]);
+            [loadSummary(), loadWan(), loadMonitorHealth(), loadOverview()]);
     } finally {
         button.disabled = false;
     }
@@ -805,8 +997,7 @@ function scanDuration(run, timestamp) {
 }
 
 function scanFinishedAt(run) {
-    const finished = Date.parse(run.finished_at);
-    return Number.isFinite(finished) ? new Date(finished).toLocaleString([], {dateStyle: 'medium', timeStyle: 'short'}) : '';
+    return localDateTime(run.finished_at);
 }
 
 function scanRunDetails(run) {

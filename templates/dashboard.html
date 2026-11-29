@@ -12,7 +12,7 @@
     margin-bottom: 2rem;
     color: var(--ink);
 }
-.overview-heading, .overview-discovery-top {
+.overview-heading, .overview-panel-heading, .overview-discovery-top {
     display: flex;
     justify-content: space-between;
     align-items: flex-start;
@@ -43,19 +43,32 @@
 .overview-signal small { color: var(--muted-ink); }
 .overview [data-tone="good"] { color: var(--good); }
 .overview [data-tone="attention"] { color: var(--attention); }
-.overview-panels { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 1rem; }
+.overview-panels { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; gap: 1rem; }
+.overview-side-panels { display: grid; gap: 1rem; min-width: 0; }
 .overview-panel { padding: 1rem; background: var(--surface); border: 1px solid var(--line); border-radius: .75rem; }
 .overview-panel h2 { margin-bottom: .5rem; }
+.overview-panel-heading a, .overview-related a { color: var(--focus); }
 .overview-issues { list-style: none; padding: 0; margin: 0; }
-.overview-issues li { display: grid; gap: .2rem; padding: .55rem 0; }
+.overview-issues li { display: grid; gap: .2rem; padding: .55rem 0; overflow-wrap: anywhere; }
 .overview-issues li + li { border-top: 1px solid var(--line); }
 .overview-issues a { color: var(--focus); overflow-wrap: anywhere; }
+.overview-issue-links { display: flex; flex-wrap: wrap; gap: .3rem .85rem; }
+.overview-changes { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .9rem; margin-top: .75rem; }
+.overview-changes:not([hidden]), .overview-connectivity:not([hidden]) { display: grid; }
+.overview-changes h3 { font-size: .95rem; margin: 0; }
+.overview-connectivity { gap: .35rem; padding: .65rem 0; border-bottom: 1px solid var(--line); }
+.overview-connectivity h3 { margin: 0; font-size: .95rem; }
+.overview-related { padding-inline-start: 1.25rem; margin: 0; overflow-wrap: anywhere; }
+.overview-related li + li { margin-top: .25rem; }
 .overview-discovery-top button { min-height: 44px; }
 .overview-discovery-detail { margin-top: .45rem !important; overflow-wrap: anywhere; }
 .overview-discovery-history { margin-top: .75rem; border-top: 1px solid var(--line); }
 .overview-discovery-history summary { padding: .65rem 0; min-height: 44px; cursor: pointer; font-weight: 600; }
 .overview-discovery-history ul { padding-inline-start: 1.25rem; margin: 0 0 .55rem; }
 .overview-discovery-history li + li { margin-top: .2rem; }
+@media (max-width: 1120px) {
+    .overview-changes { grid-template-columns: minmax(0, 1fr); }
+}
 @media (max-width: 760px) {
     .overview-signals { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .overview-panels { grid-template-columns: minmax(0, 1fr); }
@@ -354,28 +367,61 @@
     </div>
     <div class="overview-panels">
         <section class="overview-panel" aria-labelledby="overview-issues-title">
-            <h2 id="overview-issues-title">Needs attention</h2>
+            <div class="overview-panel-heading">
+                <h2 id="overview-issues-title">Needs attention</h2>
+                <a href="{{ url_for('alerts') }}" class="small">Open alert inbox</a>
+            </div>
+            <section class="overview-connectivity" id="overview-connectivity" aria-labelledby="overview-connectivity-title" hidden>
+                <div class="overview-panel-heading">
+                    <h3 id="overview-connectivity-title">Connection evidence</h3>
+                    <a id="overview-connectivity-alert" class="small" hidden></a>
+                </div>
+                <p id="overview-connectivity-check" class="overview-muted"></p>
+                <p id="overview-connectivity-related-title" class="small" hidden></p>
+                <ul id="overview-connectivity-related" class="overview-related small" hidden></ul>
+            </section>
             <p id="overview-issues-empty" class="overview-muted">Waiting for health checks</p>
             <ul class="overview-issues" id="overview-issues"></ul>
+            <p id="overview-issues-more" class="overview-muted small" hidden></p>
         </section>
-        <section class="overview-panel" id="discovery" aria-labelledby="overview-discovery-title">
-            <div class="overview-discovery-top">
-                <div><h2 id="overview-discovery-title">Discovery activity</h2><p id="scan-phase-text">Checking status…</p></div>
-                <button type="button" class="btn-modern" id="scan-network" disabled>Discover devices</button>
-            </div>
-            <p class="overview-muted overview-discovery-detail" id="scan-duration"></p>
-            <p class="overview-muted overview-discovery-detail" id="scan-status"></p>
-            <p class="overview-discovery-detail" id="scan-results" hidden><strong id="devices-found"></strong> found · <strong id="new-devices"></strong> new</p>
-            <p class="overview-discovery-detail" id="scan-last-success" hidden><strong>Last successful discovery</strong> <span id="scan-last-success-detail"></span></p>
-            <p class="overview-muted overview-discovery-detail small" id="scan-duration-range" hidden></p>
-            <details class="overview-discovery-history">
-                <summary>Recent discovery runs</summary>
-                <p class="overview-muted small" id="scan-history-empty">No discovery history loaded.</p>
-                <ul class="small" id="scan-history-runs" hidden></ul>
-                <p class="overview-muted small" id="scan-history-phases" hidden></p>
-            </details>
-            <p class="visually-hidden" id="scan-announcement" role="status"></p>
-        </section>
+        <div class="overview-side-panels">
+            <section class="overview-panel" id="overview-changes" aria-labelledby="overview-changes-title">
+                <div class="overview-panel-heading">
+                    <div>
+                        <h2 id="overview-changes-title">Since your last check</h2>
+                        <p id="overview-changes-window" class="overview-muted small">Loading recent activity…</p>
+                    </div>
+                    <button type="button" class="btn-modern" id="overview-mark-checked" disabled>Mark checked</button>
+                </div>
+                <p id="overview-check-status" class="overview-muted small" role="status"></p>
+                <div class="overview-changes" id="overview-change-groups" hidden>
+                    {% for key, title in [('problems', 'problem reports'), ('recoveries', 'recoveries'), ('devices', 'device changes')] %}
+                    <section aria-labelledby="overview-change-{{ key }}-title">
+                        <h3 id="overview-change-{{ key }}-title">0 {{ title }}</h3>
+                        <ul class="overview-issues small" id="overview-change-{{ key }}-items"></ul>
+                    </section>
+                    {% endfor %}
+                </div>
+            </section>
+            <section class="overview-panel" id="discovery" aria-labelledby="overview-discovery-title">
+                <div class="overview-discovery-top">
+                    <div><h2 id="overview-discovery-title">Discovery activity</h2><p id="scan-phase-text">Checking status…</p></div>
+                    <button type="button" class="btn-modern" id="scan-network" disabled>Discover devices</button>
+                </div>
+                <p class="overview-muted overview-discovery-detail" id="scan-duration"></p>
+                <p class="overview-muted overview-discovery-detail" id="scan-status"></p>
+                <p class="overview-discovery-detail" id="scan-results" hidden><strong id="devices-found"></strong> found · <strong id="new-devices"></strong> new</p>
+                <p class="overview-discovery-detail" id="scan-last-success" hidden><strong>Last successful discovery</strong> <span id="scan-last-success-detail"></span></p>
+                <p class="overview-muted overview-discovery-detail small" id="scan-duration-range" hidden></p>
+                <details class="overview-discovery-history">
+                    <summary>Recent discovery runs</summary>
+                    <p class="overview-muted small" id="scan-history-empty">No discovery history loaded.</p>
+                    <ul class="small" id="scan-history-runs" hidden></ul>
+                    <p class="overview-muted small" id="scan-history-phases" hidden></p>
+                </details>
+                <p class="visually-hidden" id="scan-announcement" role="status"></p>
+            </section>
+        </div>
     </div>
 </section>
 {% else %}

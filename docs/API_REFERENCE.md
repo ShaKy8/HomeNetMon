@@ -52,6 +52,7 @@ DATABASE_URL=sqlite:///:memory: venv/bin/python scripts/generate_api_reference.p
 | `GET` | `/api/monitoring/bandwidth/summary` | Aggregate host throughput over the window, plus per-interface totals. Rate limit tier: relaxed. |
 | `GET` | `/api/monitoring/bandwidth/timeline` | Bucket interface throughput samples into UTC intervals for charts. Rate limit tier: relaxed. |
 | `GET` | `/api/monitoring/data` | Get monitoring data with optional filtering and pagination Rate limit tier: relaxed. |
+| `GET` | `/api/monitoring/overview` | Return actionable alert groups and changes since an ISO timestamp (default 24 hours, max 30 days). Rate limit tier: relaxed. |
 | `GET` | `/api/monitoring/summary` | Get comprehensive monitoring summary for high-level dashboard Rate limit tier: relaxed. |
 | `GET` | `/api/monitoring/wan` | Internet / gateway reachability: current state plus availability over ?hours= (24). Rate limit tier: relaxed. |
 

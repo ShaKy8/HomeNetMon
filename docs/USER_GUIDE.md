@@ -5,8 +5,14 @@ count, and the header indicates whether live updates are connected.
 
 ## Overview (`/`)
 
-- Internet, gateway, critical devices and monitor health are shown independently. **Needs attention** links to
-  the affected device or filtered alert inbox. **Reload data** refreshes the view without a probe.
+- Internet, gateway, critical devices and monitor health are shown independently. **Needs attention** shows
+  severity, age, observations, and repeat counts for the most urgent issues. Open the issue to see the matching
+  alerts or use **Latest alert** to open the exact record. **Reload data** refreshes the view without a probe.
+- **Since your last check** summarizes reported problems, confirmed recoveries, newly discovered devices, and
+  IP address changes on critical devices. The first view covers the past day. **Mark checked** saves the
+  review time in this browser. The review window covers at most 30 days.
+- During connectivity issues, Overview brings the latest gateway and internet checks together with device
+  alerts recorded within 15 minutes of the network alert. Similar timing suggests where to look first.
 - **Discover devices** shows the server phase and elapsed time. The last successful result stays visible
   during another run and after a service restart. A sweep failure can still produce partial results from
   the neighbor table. Printers and configured exclusions are omitted from active discovery probes.

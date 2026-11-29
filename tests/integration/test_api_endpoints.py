@@ -6,7 +6,7 @@ write paths with CSRF, validation, and the rate-limit tiers. This suite is a CI
 gate; the previous api/integration suites targeted routes that never existed.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from threading import Event, current_thread
 from types import SimpleNamespace
 
@@ -189,6 +189,37 @@ class TestDevices:
 
 
 class TestMonitoring:
+
+    def test_overview_has_actionable_groups_and_recent_activity(self, client, device):
+        response = client.get('/api/monitoring/overview')
+        assert response.status_code == 200
+        body = response.get_json()
+        assert datetime.fromisoformat(body['as_of']) - datetime.fromisoformat(body['since']) == timedelta(days=1)
+        assert body['capped'] is False
+        assert body['issue_count'] == body['open_alerts'] == 1
+        assert body['connectivity'] is None
+        issue = body['issues'][0]
+        assert issue['device_id'] == device.id and issue['alert_type'] == 'device_down'
+        assert issue['count'] == issue['recent_count'] == 1
+        assert body['changes']['problems']['count'] == 1
+        assert body['changes']['problems']['items'][0]['alert_id'] == issue['alert_id']
+        assert body['changes']['recoveries'] == body['changes']['devices'] == {'count': 0, 'items': []}
+
+    def test_overview_normalizes_offsets_and_caps_old_windows(self, client, db_session):
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=2)
+        local = cutoff.astimezone(timezone(timedelta(hours=-8))).isoformat()
+        body = client.get('/api/monitoring/overview', query_string={'since': local}).get_json()
+        assert body['since'] == cutoff.isoformat().replace('+00:00', 'Z')
+        assert body['capped'] is False
+
+        older = (cutoff - timedelta(days=31)).isoformat()
+        body = client.get('/api/monitoring/overview', query_string={'since': older}).get_json()
+        assert body['capped'] is True
+        assert datetime.fromisoformat(body['as_of']) - datetime.fromisoformat(body['since']) == timedelta(days=30)
+
+    @pytest.mark.parametrize('since', ['yesterday', '', '2026-01-01T00:00:00', '2999-12-01T01:00:00Z'])
+    def test_overview_refuses_invalid_or_future_timestamps(self, client, since):
+        assert client.get('/api/monitoring/overview', query_string={'since': since}).status_code == 400
 
     def test_data_summary_bandwidth(self, client, device):
         body = client.get(f'/api/monitoring/data?device_id={device.id}&hours=24&limit=500').get_json()

@@ -4,6 +4,16 @@ All notable changes to HomeNetMon will be documented in this file.
 
 ## [Unreleased]
 
+## [2.13.0] - 2026-11-29
+
+### Added
+- Overview groups actionable alerts by issue and shows recent repeat counts, recorded observations,
+  and links to the original alerts.
+- A browser-local check marker lets Overview summarize problems, confirmed recoveries, and important
+  device changes since the previous review.
+- Connectivity troubleshooting shows the latest gateway and internet results alongside device alerts
+  recorded around the same time.
+
 ## [2.12.0] - 2026-11-29
 
 ### Added

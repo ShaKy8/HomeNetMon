@@ -12,8 +12,11 @@ from sqlalchemy import func, or_
 from sqlalchemy.orm import joinedload
 
 from api.rate_limited_endpoints import create_endpoint_limiter
+from core.error_handler import ValidationError, handle_errors
 from models import Alert, Device, InterfaceBandwidth, MonitoringData, db
 from monitoring.monitor import DeviceMonitor
+from services.overview_changes import recent_overview_changes
+from services.overview_issues import active_overview
 from services.pagination import create_pagination_response, paginator
 
 monitoring_bp = Blueprint('monitoring', __name__)
@@ -1006,6 +1009,40 @@ def get_wan_status():
         return jsonify(wan.status(hours))
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
+
+@monitoring_bp.route('/overview', methods=['GET'])
+@create_endpoint_limiter('relaxed')
+@handle_errors()
+def get_overview_activity():
+    """Return actionable alert groups and changes since an ISO timestamp (default 24 hours, max 30 days)."""
+    as_of = datetime.now(timezone.utc).replace(tzinfo=None)
+    raw_since = request.args.get('since')
+    since = as_of - timedelta(days=1)
+    if raw_since is not None:
+        try:
+            if len(raw_since) > 64:
+                raise ValueError
+            parsed = datetime.fromisoformat(raw_since)
+            if parsed.tzinfo is None:
+                raise ValueError
+            since = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+        except (OverflowError, ValueError):
+            raise ValidationError('since must be an ISO timestamp with a timezone', field='since') from None
+        if since > as_of:
+            raise ValidationError('since must be at or before the current time', field='since')
+
+    oldest = as_of - timedelta(days=30)
+    capped = since < oldest
+    since = max(oldest, since)
+    return jsonify({
+        'as_of': as_of.isoformat() + 'Z',
+        'since': since.isoformat() + 'Z',
+        'capped': capped,
+        **active_overview(as_of=as_of),
+        'changes': recent_overview_changes(since, as_of),
+    })
+
 
 @monitoring_bp.route('/summary', methods=['GET'])
 @create_endpoint_limiter('relaxed')

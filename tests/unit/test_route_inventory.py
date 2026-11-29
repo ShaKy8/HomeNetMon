@@ -57,6 +57,7 @@ ALLOWED = {
     '/api/monitoring/bandwidth/summary',
     '/api/monitoring/bandwidth/timeline',
     '/api/monitoring/data',
+    '/api/monitoring/overview',
     '/api/monitoring/summary',
     '/api/monitoring/wan',
     '/api/notifications/history',

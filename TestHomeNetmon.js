@@ -56,6 +56,7 @@ test.describe('Pages render without script errors', () => {
 test.describe('Dashboard', () => {
   test('overview health stays usable without fetching inventory or external assets', async ({ page }) => {
     const now = new Date().toISOString();
+    await page.addInitScript(() => localStorage.setItem('homenetmon-overview-checked-at', 'invalid'));
     let inventoryRequests = 0;
     const external = [];
     await page.route('https://**', route => {
@@ -74,6 +75,10 @@ test.describe('Dashboard', () => {
       last_check: now, check_interval: 60, gateway: {up: true}, internet: {up: false},
     }}));
     await page.route('**/api/system/health', route => route.fulfill({json: {threads: {}, status: 'healthy'}}));
+    await page.route('**/api/monitoring/overview*', route => {
+      expect(new URL(route.request().url()).searchParams.has('since')).toBeFalsy();
+      return route.fulfill({status: 503, json: {}});
+    });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto('/', {waitUntil: 'domcontentloaded'});
@@ -83,9 +88,141 @@ test.describe('Dashboard', () => {
     await expect(page.locator('#overview-monitor')).toHaveText('Healthy');
     await expect(page.getByRole('link', {name: '<Lab server>', exact: true})).toHaveAttribute('href', '/device/7');
     await expect(page.getByRole('link', {name: 'Internet check failed'})).toBeVisible();
+    await expect(page.getByRole('link', {name: '1 unresolved alert'})).toBeVisible();
+    await expect(page.getByText('Recent activity is unavailable.')).toBeVisible();
     expect(errors).toEqual([]);
     expect(external).toEqual([]);
     expect(inventoryRequests).toBe(0);
+  });
+
+  test('overview shows actionable alerts, timed connection evidence, and a persistent check', async ({ page }) => {
+    const now = new Date().toISOString();
+    const asOf = now.replace('Z', '456Z');
+    const yesterday = new Date(Date.now() - 86400000).toISOString();
+    const severalMinutesAgo = new Date(Date.now() - 8 * 60000).toISOString();
+    const emptyChanges = {problems: {count: 0, items: []}, recoveries: {count: 0, items: []}, devices: {count: 0, items: []}};
+    const offline = {title: 'Device offline', message: 'Three checks failed for <Lab server>.', severity: 'high',
+      first_at: yesterday, last_at: now, count: 2, recent_count: 4, alert_id: 21, device_id: 7,
+      device_name: '<Lab server>', alert_type: 'device_down', acknowledged: false};
+    const wanAlert = {title: 'Internet down', message: 'The external check did not respond.', severity: 'critical',
+      first_at: now, last_at: now, count: 1, alert_id: 22, alert_type: 'wan_down'};
+    const slow = {title: 'High latency', message: 'Latency exceeded the threshold.', severity: 'warning',
+      first_at: now, last_at: now, count: 1, recent_count: 3, alert_id: 24, device_id: 8,
+      device_name: 'Desk camera', alert_type: 'high_latency'};
+    const cutoffs = [];
+    let checkedAt = now;
+    let internetUp = false;
+    await page.route('**/api/monitoring/summary', route => route.fulfill({json: {
+      timestamp: now, critical_devices: 2, critical_devices_up: 1, active_alerts: 4,
+      critical_attention: [{id: 7, name: '<Lab server>'}],
+    }}));
+    await page.route('**/api/monitoring/wan?hours=1', route => route.fulfill({json: {
+      last_check: checkedAt, check_interval: 60, gateway: {up: true}, internet: {up: internetUp},
+    }}));
+    await page.route('**/api/system/health', route => route.fulfill({json: {threads: {}, status: 'healthy'}}));
+    await page.route('**/api/monitoring/overview*', route => {
+      const since = new URL(route.request().url()).searchParams.get('since');
+      cutoffs.push(since);
+      return route.fulfill({json: {
+        as_of: asOf, since: since || yesterday, capped: false, issues: [wanAlert, offline, slow], issue_count: 3, open_alerts: 4,
+        connectivity: {alert_id: 22, alert_type: 'wan_down', started_at: now, related_count: 1,
+          related_devices: [{id: 7, name: '<Lab server>', alert_id: 21, at: now}]},
+        changes: since ? emptyChanges : {
+          problems: {count: 1, items: [{...offline, happened_at: now}]},
+          recoveries: {count: 1, items: [{title: 'Device back online', alert_id: 23, happened_at: now}]},
+          devices: {count: 2, items: [{title: 'Desk camera', device_id: 8, happened_at: now}, {
+            title: 'IP address changed', device_name: 'Gateway', device_id: 9, alert_type: null,
+            message: '192.168.1.10 → 192.168.1.11', happened_at: now,
+          }]},
+        },
+      }});
+    });
+
+    await page.goto('/');
+    const issues = page.locator('#overview-issues');
+    await expect(issues).not.toContainText('4 unresolved alerts');
+    await expect(issues.getByRole('link', {name: 'Device offline · <Lab server>'})).toHaveAttribute('href',
+      '/alerts?device_id=7&alert_type=device_down&status=active');
+    await expect(issues.locator('li').filter({hasText: 'Device offline'}).getByRole('link', {name: 'Latest alert'})).toHaveAttribute('href',
+      '/alerts?alert_id=21&device_id=7&alert_type=device_down&status=active');
+    await expect(issues.getByRole('link', {name: 'High latency · Desk camera'})).toHaveAttribute('href',
+      '/alerts?device_id=8&alert_type=high_latency&status=all&hours=168');
+    await expect(issues.locator('li').filter({hasText: 'High latency'}).getByRole('link', {name: 'Latest alert'})).toHaveAttribute('href',
+      '/alerts?alert_id=24&device_id=8&alert_type=high_latency&status=active');
+    await expect(issues.getByRole('link', {name: 'Device details'})).toHaveAttribute('href', '/device/7');
+    await expect(issues).toContainText('High · 2 open alerts · 4 reports in 7 days');
+    await expect(issues).toContainText('Three checks failed for <Lab server>.');
+    await expect(issues.getByRole('link', {name: 'Internet down'})).toHaveAttribute('href',
+      '/alerts?alert_id=22&alert_type=wan_down&status=active');
+
+    const connection = page.getByRole('region', {name: 'Connection evidence'});
+    await expect(connection).toContainText('Gateway reachable · Internet unreachable · Checked');
+    await expect(connection).toContainText('1 possible related device alert close in time');
+    await expect(connection.getByRole('link', {name: '<Lab server>'})).toHaveAttribute('href',
+      '/alerts?alert_id=21&device_id=7&alert_type=device_down&status=all');
+    await expect(connection.getByRole('link', {name: /^Internet alert/})).toHaveAttribute('href',
+      '/alerts?alert_id=22&alert_type=wan_down&status=all');
+
+    const changes = page.getByRole('region', {name: 'Since your last check'});
+    await expect(changes).toContainText('Past 24 hours');
+    await expect(changes.getByRole('heading', {name: '1 problem report'})).toBeVisible();
+    await expect(changes.getByRole('heading', {name: '1 recovery'})).toBeVisible();
+    await expect(changes.getByRole('heading', {name: '2 device changes'})).toBeVisible();
+    await expect(changes.getByRole('link', {name: 'Device back online'})).toHaveAttribute('href', '/alerts?alert_id=23&status=all');
+    await expect(changes.getByRole('link', {name: 'Desk camera'})).toHaveAttribute('href', '/device/8');
+    await expect(changes.getByRole('link', {name: 'IP address changed · Gateway'})).toHaveAttribute('href', '/device/9');
+    await expect(changes).toContainText('192.168.1.10 → 192.168.1.11');
+    await changes.getByRole('button', {name: 'Mark checked'}).click();
+    await expect(changes.getByRole('heading', {name: '0 problem reports'})).toBeVisible();
+    await expect(changes.getByRole('status')).toHaveText('Marked checked in this browser.');
+    expect(cutoffs.at(-1)).toBe(asOf);
+    await page.reload();
+    await expect(changes.getByRole('heading', {name: '0 problem reports'})).toBeVisible();
+    expect(cutoffs.at(-1)).toBe(asOf);
+
+    checkedAt = severalMinutesAgo;
+    await page.getByRole('button', {name: 'Reload data'}).click();
+    await expect(page.locator('#hero-internet')).toHaveText('Check is stale');
+    await expect(connection).toBeHidden();
+    checkedAt = now;
+    internetUp = true;
+    await page.getByRole('button', {name: 'Reload data'}).click();
+    await expect(page.locator('#hero-internet')).toHaveText('Reachable');
+    await expect(connection).toBeHidden();
+    await expect(issues).toContainText('Latest connection check passed');
+    await page.setViewportSize({width: 390, height: 844});
+    await expect(changes.getByRole('button', {name: 'Mark checked'})).toBeVisible();
+    expect(await page.locator('.overview').evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1)).toBeTruthy();
+  });
+
+  test('overview labels the capped window and accepts a check when browser storage is blocked', async ({ page }) => {
+    const asOf = new Date().toISOString();
+    const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000).toISOString();
+    const old = new Date(Date.now() - 60 * 86400000).toISOString();
+    await page.addInitScript(value => {
+      localStorage.setItem('homenetmon-overview-checked-at', value);
+      const setItem = Storage.prototype.setItem;
+      Storage.prototype.setItem = function(key, val) {
+        if (key === 'homenetmon-overview-checked-at') throw new Error('Storage blocked');
+        setItem.call(this, key, val);
+      };
+    }, old);
+    const cutoffs = [];
+    await page.route('**/api/monitoring/overview*', route => {
+      const since = new URL(route.request().url()).searchParams.get('since');
+      cutoffs.push(since);
+      return route.fulfill({json: {as_of: asOf, since: since === old ? thirtyDaysAgo : since, capped: since === old,
+        issues: [], issue_count: 0, open_alerts: 0, connectivity: null,
+        changes: {problems: {count: 0, items: []}, recoveries: {count: 0, items: []}, devices: {count: 0, items: []}},
+      }});
+    });
+    await page.goto('/');
+    await expect(page.locator('#overview-changes-window')).toContainText('Past 30 days');
+    expect(cutoffs.at(-1)).toBe(old);
+    await page.getByRole('button', {name: 'Mark checked'}).click();
+    await expect(page.locator('#overview-check-status')).toContainText('Marked checked for this visit');
+    await expect(page.locator('#overview-changes-window')).toHaveText(/^Since /);
+    expect(cutoffs.at(-1)).toBe(asOf);
   });
 
   test('discovery status survives navigation and shows the final server result', async ({ page }) => {
