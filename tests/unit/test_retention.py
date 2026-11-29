@@ -8,6 +8,7 @@ cleanup_old_alerts, and Config.DATA_RETENTION_DAYS being applied to one table).
 from datetime import datetime, timedelta
 
 import pytest
+from sqlalchemy import text
 
 from models import Alert, Configuration, Device, MonitoringData, NotificationHistory, db
 from services import retention
@@ -73,6 +74,18 @@ class TestPurgeTable:
             assert retention.purge_table(_rule('monitoring_data'), days=30) == 23
             assert MonitoringData.query.count() == 1
 
+    def test_batches_use_the_table_primary_key(self, app):
+        rule = retention.RetentionRule('portability_probe', 'timestamp', 'probe_days', 30)
+        with app.app_context():
+            db.session.execute(text('CREATE TABLE portability_probe ('
+                                    'id INTEGER PRIMARY KEY, timestamp TEXT) WITHOUT ROWID'))
+            try:
+                db.session.execute(text("INSERT INTO portability_probe VALUES (1, '2000-01-01')"))
+                assert retention.purge_table(rule, days=30) == 1
+            finally:
+                db.session.execute(text('DROP TABLE portability_probe'))
+                db.session.commit()
+
     def test_dry_run_deletes_nothing(self, app, db_session, device):
         db_session.add_all(_rows(device, [40, 41]))
         db_session.commit()
@@ -82,17 +95,23 @@ class TestPurgeTable:
 
     def test_resolved_alert_rule_leaves_open_alerts(self, app, db_session, device):
         old = datetime.utcnow() - timedelta(days=45)
+        resolved = Alert(device_id=device.id, alert_type='device_down', message='a', created_at=old,
+                         resolved=True, resolved_at=old)
+        open_alert = Alert(device_id=device.id, alert_type='device_down', message='b', created_at=old, resolved=False)
+        db_session.add_all([resolved, open_alert])
+        db_session.flush()
         db_session.add_all([
-            Alert(device_id=device.id, alert_type='device_down', message='a', created_at=old,
-                  resolved=True, resolved_at=old),
-            Alert(device_id=device.id, alert_type='device_down', message='b', created_at=old,
-                  resolved=False),
+            NotificationHistory(alert_id=alert.id, notification_type='device_down', title=alert.message, message='m')
+            for alert in (resolved, open_alert)
         ])
         db_session.commit()
         with app.app_context():
+            assert retention.purge_table(_rule('alerts'), days=30, dry_run=True) == 1
             assert retention.purge_table(_rule('alerts'), days=30) == 1
             remaining = Alert.query.all()
             assert len(remaining) == 1 and remaining[0].resolved is False
+            notifications = NotificationHistory.query.order_by(NotificationHistory.title).all()
+            assert [n.alert_id for n in notifications] == [None, remaining[0].id]
 
     def test_missing_table_is_skipped(self, app, db_session):
         ghost = retention.RetentionRule('no_such_table', 'ts', 'x_days', 1, label='ghosts')

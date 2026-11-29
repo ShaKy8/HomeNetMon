@@ -4,7 +4,7 @@ Single source of truth for time-based data retention.
 Every high-volume or append-only table is listed once in RETENTION_TABLES with
 its timestamp column, the runtime Configuration key that overrides the default
 number of days, and an optional extra predicate. ResourceMonitor calls
-run_all() hourly. Deletes are batched by rowid so a large backlog never holds a
+run_all() hourly. Deletes are batched by primary key so a large backlog never holds a
 long write lock, and a passive WAL checkpoint follows each pass.
 
 Runtime precedence for the number of days:
@@ -20,10 +20,10 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Optional
 
-from sqlalchemy import text
+from sqlalchemy import delete, text, update
 
 from config import Config
-from models import Configuration, db
+from models import Alert, Configuration, NotificationHistory, db
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +37,7 @@ class RetentionRule:
     ts_column: str
     config_key: str
     default_days: int
-    extra_where: Optional[str] = None   # additional SQL predicate, e.g. "resolved = 1"
+    extra_where: Optional[str] = None   # additional SQL predicate, e.g. "resolved = TRUE"
     follows_global: bool = False        # also honour the global data_retention_days setting
     label: str = ''
 
@@ -59,7 +59,7 @@ RETENTION_TABLES: tuple[RetentionRule, ...] = (
     RetentionRule('wan_checks', 'timestamp', 'wan_retention_days', Config.DATA_RETENTION_DAYS,
                   follows_global=True, label='WAN checks'),
     RetentionRule('alerts', 'resolved_at', 'resolved_alert_retention_days', 30,
-                  extra_where='resolved = 1', label='resolved alerts'),
+                  extra_where='resolved = TRUE', label='resolved alerts'),
 )
 
 _state_lock = threading.Lock()
@@ -94,7 +94,7 @@ def _table_exists(name: str) -> bool:
 
 
 def purge_table(rule: RetentionRule, days: Optional[int] = None, dry_run: bool = False) -> int:
-    """Delete rows older than `days` (default: configured) in rowid batches. Returns rows deleted.
+    """Delete rows older than `days` (default: configured) in primary-key batches. Returns rows deleted.
 
     Must be called inside an app context. Table and column names come only from
     RETENTION_TABLES, never from user input.
@@ -111,13 +111,22 @@ def purge_table(rule: RetentionRule, days: Optional[int] = None, dry_run: bool =
         logger.info(f"Retention dry-run: {n:,} {rule.label} older than {days} days would be deleted")
         return n
 
+    batch = f"SELECT id FROM {rule.table} WHERE {where} LIMIT :batch"
+    params = {'cutoff': cutoff, 'batch': BATCH_SIZE}
+    unlink_notifications = rule.table == 'alerts' and _table_exists('notification_history')
     deleted = 0
     for _ in range(MAX_BATCHES_PER_TABLE):
-        result = db.session.execute(
-            text(f"DELETE FROM {rule.table} WHERE rowid IN "
-                 f"(SELECT rowid FROM {rule.table} WHERE {where} LIMIT :batch)"),
-            {'cutoff': cutoff, 'batch': BATCH_SIZE},
-        )
+        if unlink_notifications:
+            # Keep notification history when its source alert ages out first.
+            alert_ids = db.session.execute(text(batch), params).scalars().all()
+            if not alert_ids:
+                break
+            db.session.execute(update(NotificationHistory).where(NotificationHistory.alert_id.in_(alert_ids))
+                               .values(alert_id=None).execution_options(synchronize_session=False))
+            result = db.session.execute(delete(Alert).where(Alert.id.in_(alert_ids))
+                                        .execution_options(synchronize_session=False))
+        else:
+            result = db.session.execute(text(f"DELETE FROM {rule.table} WHERE id IN ({batch})"), params)
         db.session.commit()
         deleted += result.rowcount
         if result.rowcount < BATCH_SIZE:
