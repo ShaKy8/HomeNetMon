@@ -26,6 +26,19 @@ except ImportError:
 
 db = SQLAlchemy()
 
+DEVICE_AVAILABILITY_COLUMNS = {
+    'critical_override': 'BOOLEAN',
+    'may_sleep': 'BOOLEAN NOT NULL DEFAULT FALSE',
+    'maintenance_until': 'TIMESTAMP',
+}
+AVAILABILITY_ALERT_TYPES = frozenset({'device_down', 'high_latency', 'performance'})
+
+
+def device_availability_expectation(may_sleep, maintenance_until, *, at):
+    if maintenance_until is not None and maintenance_until > at:
+        return 'maintenance'
+    return 'may_sleep' if may_sleep else 'expected_online'
+
 
 class Device(db.Model):
     __tablename__ = 'devices'
@@ -48,6 +61,9 @@ class Device(db.Model):
     is_monitored = db.Column(db.Boolean, default=True)
     # None = inherit (constants.ALERT_ON_DOWN_BY_TYPE, critical devices always on); see alerts_on_down
     alert_on_down = db.Column(db.Boolean, nullable=True)
+    critical_override = db.Column(db.Boolean, nullable=True)
+    may_sleep = db.Column(db.Boolean, nullable=False, server_default=db.text('false'))
+    maintenance_until = db.Column(db.DateTime, nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
     last_seen = db.Column(db.DateTime, index=True)  # Index for status checks and sorting
@@ -71,7 +87,9 @@ class Device(db.Model):
 
     @property
     def is_critical(self):
-        """Infrastructure the household depends on: alerts sooner, and always alerts."""
+        """Use the explicit preference, or infer critical infrastructure."""
+        if self.critical_override is not None:
+            return self.critical_override
         ip = self.ip_address or ''
         kind = (self.device_type or '').lower()
         host = (self.hostname or '').lower()
@@ -87,6 +105,18 @@ class Device(db.Model):
             return True
         from constants import ALERT_ON_DOWN_BY_TYPE
         return ALERT_ON_DOWN_BY_TYPE.get((self.device_type or 'unknown').lower(), True)
+
+    def availability_expectation(self, *, at=None):
+        return device_availability_expectation(self.may_sleep, self.maintenance_until, at=at or datetime.utcnow())
+
+    def _availability_fields(self):
+        return {
+            'critical_override': self.critical_override,
+            'is_critical': self.is_critical,
+            'may_sleep': bool(self.may_sleep),
+            'maintenance_until': self.maintenance_until.isoformat() + 'Z' if self.maintenance_until else None,
+            'availability_expectation': self.availability_expectation(),
+        }
 
     @property
     def tag_list(self):
@@ -345,6 +375,7 @@ class Device(db.Model):
             'is_monitored': self.is_monitored,
             'alert_on_down': self.alert_on_down,
             'alerts_on_down': self.alerts_on_down,
+            **self._availability_fields(),
             'status': self.status,
             'active_alerts': self.active_alerts,
             'latest_response_time': latest.response_time if latest else None,
@@ -396,6 +427,7 @@ class Device(db.Model):
             'is_monitored': self.is_monitored,
             'alert_on_down': self.alert_on_down,
             'alerts_on_down': self.alerts_on_down,
+            **self._availability_fields(),
             'status': status,
             'uptime_percentage': uptime_pct if uptime_pct is not None else 0,
             'active_alerts': alert_count,
@@ -1369,7 +1401,7 @@ def init_db(app):
         # scripts/db/v250_schema_cleanup.py during a maintenance window).
         _ensure_columns('configuration', {'version': 'INTEGER DEFAULT 1'})
         _ensure_columns('devices', {'notes': 'TEXT', 'tags': 'VARCHAR(255)', 'mdns_services': 'VARCHAR(500)',
-                                    'alert_on_down': 'BOOLEAN'})
+                                    'alert_on_down': 'BOOLEAN', **DEVICE_AVAILABILITY_COLUMNS})
 
         seed_default_configuration()
 
@@ -1411,6 +1443,7 @@ def seed_default_configuration():
     rows that differ from the environment are reported, not overwritten.
     """
     from config import Config
+    from monitoring.service_checks import DEFAULT_DNS_NAME, DNS_KEY, HTTP_KEY
     default_configs = [
         ('network_range', Config.NETWORK_RANGE, 'Network range to monitor'),
         ('ping_interval', str(Config.PING_INTERVAL), 'Ping interval in seconds'),
@@ -1420,6 +1453,8 @@ def seed_default_configuration():
         ('wan_check_target', Config.WAN_CHECK_TARGET, 'External host pinged to decide whether the internet is up'),
         ('wan_check_interval', str(Config.WAN_CHECK_INTERVAL), 'Seconds between internet / gateway checks'),
         ('wan_down_after_checks', '3', 'Consecutive failed checks before an internet-down alert'),
+        (DNS_KEY, DEFAULT_DNS_NAME, 'DNS check hostname'),
+        (HTTP_KEY, '', 'Optional LAN HTTP check URL'),
         ('alert_webhook_enabled', 'false', 'Enable webhook alerts'),
     ]
 

@@ -14,7 +14,7 @@ PROBLEM_SEVERITIES = ('critical', 'high', 'warning', 'medium')
 SECURITY_TYPES = ('security_new_service', 'security_suspicious_port')
 DEVICE_FIELDS = (
     Device.id, Device.custom_name, Device.hostname, Device.ip_address,
-    Device.mac_address, Device.vendor, Device.device_type,
+    Device.mac_address, Device.vendor, Device.device_type, Device.critical_override,
 )
 ITEM_LIMIT = 3
 

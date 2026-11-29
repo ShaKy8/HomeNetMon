@@ -261,6 +261,44 @@ class TestMonitoring:
         body = client.get('/api/monitoring/wan?hours=6').get_json()
         assert body['hours'] == 6 and 'gateway' in body and 'internet' in body
 
+    def test_service_checks_get_is_read_only_and_put_validates_settings(self, client, app, db_session, monkeypatch):
+        from monitoring import service_checks
+
+        def unexpected_probe(*args):
+            pytest.fail('A settings request attempted a network service check')
+
+        monkeypatch.setattr(service_checks, 'check_dns', unexpected_probe)
+        monkeypatch.setattr(service_checks, 'check_http', unexpected_probe)
+        path = '/api/monitoring/service-checks'
+        initial = client.get(path).get_json()
+        assert initial == {
+            'dns_name': 'example.com', 'http_url': '', 'http_problem': None,
+            'checks': {'dns': None, 'http': None}, 'check_interval': 120,
+        }
+        assert client.get('/api/monitoring/wan').get_json()['service_checks'] == initial
+        assert client.put(path, json={'dns_name': 'new.example.com'}).status_code == 403
+
+        headers = _hdr(client)
+        r = client.put(path, json={'http_url': 'http://127.0.0.1', 'dns_name': 'new.example.com'}, headers=headers)
+        assert r.status_code == 400
+        assert r.get_json()['details']['field'] == 'http_url'
+        assert client.get(path).get_json() == initial
+        assert client.put(path, json={'dns_name': 'not a hostname'}, headers=headers).status_code == 400
+
+        settings = {'dns_name': 'New.Example.com.', 'http_url': 'http://192.168.1.2:8080/health'}
+        r = client.put(path, json=settings, headers=headers)
+        assert r.status_code == 200, r.get_json()
+        saved = r.get_json()
+        assert saved == {**initial, 'dns_name': 'new.example.com', 'http_url': settings['http_url']}
+        assert client.get(path).get_json() == saved
+        for key, expected in ((service_checks.DNS_KEY, 'new.example.com'), (service_checks.HTTP_KEY, settings['http_url'])):
+            history = client.get('/api/config-management/history', query_string={'key': key}).get_json()['history']
+            assert history[0]['new_value'] == expected
+
+        r = client.put('/api/config/service_check_http_url', json={'value': 'http://8.8.8.8/'}, headers=headers)
+        assert r.status_code == 400
+        assert client.put(path, json={'http_url': ''}, headers=headers).get_json()['http_url'] == ''
+
 
 class TestConfig:
 

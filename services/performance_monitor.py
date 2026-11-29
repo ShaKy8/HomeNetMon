@@ -380,7 +380,7 @@ class PerformanceMonitor:
                 return
 
             with self.app.app_context():
-                if not device.alerts_on_down:
+                if not device.alerts_on_down or device.availability_expectation() != 'expected_online':
                     # Health scores come from ICMP only; a phone that ignores pings while asleep
                     # looks unhealthy. Devices that do not alert when down do not alert on health.
                     return
@@ -529,6 +529,8 @@ class PerformanceMonitor:
                 if alert is None:
                     return
             else:  # no manager attached (tests / standalone use)
+                if device.availability_expectation() != 'expected_online':
+                    return
                 alert = Alert(device_id=device.id, alert_type='performance', alert_subtype=alert_subtype,
                               severity=severity, message=message, created_at=datetime.utcnow(),
                               resolved=False, acknowledged=False)

@@ -257,6 +257,49 @@ class TestHeartbeat:
         world.run(5)
         assert world.beats[-1] == ''                     # success ping marks it up again
 
+    def test_confirmed_down_uses_off_host_check_even_when_ntfy_fails(self, world):
+        world.down()
+        world.push_ok = False
+        assert [world.run(m) for m in range(4)] == [0, 0, 1, 1]
+        assert len(world.pushes) == 2
+        assert world.beats == ['', '', '/fail']
+
+        world.push_ok = True
+        assert world.run(4) == 0 and len(world.pushes) == 3
+        world.run_through(5, 365)
+        assert len(world.pushes) == 4                    # ntfy reminder, no extra /fail
+        assert world.beats == ['', '', '/fail']
+
+    def test_failed_off_host_ping_retries_without_sending_a_success_ping(self, world):
+        result = Mock(side_effect=[True, True, False, True, True, True, True, True])
+        world.deps.heartbeat = lambda url, suffix='': world.beats.append(suffix) or result()
+        world.down()
+        for m in range(5):
+            assert world.run(m) == 0
+        assert world.beats == ['', '', '/fail', '/fail']
+        assert len(world.pushes) == 1
+
+        world.up()
+        assert world.run(5) == 0
+        world.down()
+        for m in range(6, 9):
+            assert world.run(m) == 0
+        assert world.beats == ['', '', '/fail', '/fail', '', '', '', '/fail']
+
+    def test_failed_ntfy_recovery_does_not_skip_the_next_off_host_confirmation(self, world):
+        world.down()
+        for m in range(3):
+            world.run(m)
+        world.up()
+        world.push_ok = False
+        assert world.run(3) == 1
+        world.down()
+        world.run(4)
+        world.run(5)
+        assert world.beats == ['', '', '/fail', '', '', '']
+        world.run(6)
+        assert world.beats[-1] == '/fail'
+
     def test_nothing_is_sent_when_no_url_is_configured(self, tmp_path):
         beats = []
         assert wd.ping_heartbeat('', opener=lambda *a, **k: beats.append(1)) is False and beats == []

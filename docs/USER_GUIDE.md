@@ -13,6 +13,8 @@ count, and the header indicates whether live updates are connected.
   review time in this browser. The review window covers at most 30 days.
 - During connectivity issues, Overview brings the latest gateway and internet checks together with device
   alerts recorded within 15 minutes of the network alert. Similar timing suggests where to look first.
+- DNS and Web service show the latest resolver and HTTP results. A reachable gateway with a failing lookup
+  points you toward DNS. Open **Service checks** in Settings to change the starting hostname or web endpoint.
 - **Discover devices** shows the server phase and elapsed time. The last successful result stays visible
   during another run and after a service restart. A sweep failure can still produce partial results from
   the neighbor table. Printers and configured exclusions are omitted from active discovery probes.
@@ -43,6 +45,10 @@ count, and the header indicates whether live updates are connected.
 - **Device Control** offers Ping, Wake on LAN, Port scan, Discover info and Traceroute. Results stay
   on the page until the next action or navigation. **Edit** holds device metadata, monitoring and
   the alert-when-down preference. Delete is in **More**. Recent monitoring data has an export.
+- **Edit** also sets **Importance**, **May sleep**, and **Maintenance until**. Automatic importance
+  uses the device's type and identity. An essential device expected online contributes to the critical
+  device count. Sleep or active maintenance pauses availability and ping-performance alerts for that
+  device while checks continue. Maintenance starts immediately and expires within seven days.
 - Open ports observed by the security scanner and recent monitoring samples appear below the charts.
 
 ## Alerts (`/alerts`)
@@ -80,6 +86,8 @@ breakdown are available below coverage.
 ## Settings (`/settings`)
 
 - **Monitoring** covers range, check cadence, internet checks and retention.
+- **Service checks** tests a DNS hostname through the system resolver and optionally an HTTP or HTTPS
+  endpoint with a literal IPv4 address inside the monitored LAN. A 2xx response passes the web check.
 - **Notifications** covers thresholds, event policy, quiet hours, and push, email, webhook and Discord
   channels. The test buttons say whether they use saved settings or a draft URL.
 - **Appearance** controls the overview title. Each settings group shows pending changes and lets you

@@ -87,7 +87,7 @@ con = sqlite3.connect('production_data/homeNetMon.db')
 print('integrity_check:', con.execute('PRAGMA integrity_check').fetchone())
 print('devices:',  con.execute('SELECT COUNT(*) FROM devices').fetchone()[0])
 print('monitoring_data:', con.execute('SELECT COUNT(*) FROM monitoring_data').fetchone()[0])
-print('bandwidth_data:',  con.execute('SELECT COUNT(*) FROM bandwidth_data').fetchone()[0])
+print('interface_bandwidth:', con.execute('SELECT COUNT(*) FROM interface_bandwidth').fetchone()[0])
 print('most recent timestamp:', con.execute(
     'SELECT MAX(timestamp) FROM monitoring_data').fetchone()[0])
 con.close()

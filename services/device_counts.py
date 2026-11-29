@@ -11,6 +11,8 @@ Before this module three endpoints answered "how many devices" three ways
 - devices_down:      monitored_devices - devices_up.
 - devices_unknown:   total_devices - monitored_devices (archived, no IP, or outside
                      the range).
+- critical_devices:  monitored critical devices expected to be online.
+- critical_devices_paused: monitored critical devices in maintenance or allowed to sleep.
 - active_alerts:     unresolved alerts over all devices.
 
 All functions must be called inside an app context.
@@ -63,21 +65,24 @@ def monitored_devices(network_range: str | None = None) -> list[Device]:
 def summarize() -> dict:
     total = Device.query.count()
     monitored = monitored_devices()
-    threshold = datetime.utcnow() - timedelta(seconds=DEVICE_DOWN_AFTER_SECONDS)
+    now = datetime.utcnow()
+    threshold = now - timedelta(seconds=DEVICE_DOWN_AFTER_SECONDS)
     seen = {d.id for d in monitored if d.last_seen and d.last_seen >= threshold}
     critical = [d for d in monitored if d.is_critical]
+    expected_critical = [d for d in critical if d.availability_expectation(at=now) == 'expected_online']
     critical_attention = [
         {'id': d.id, 'name': d.display_name,
          'last_seen': d.last_seen.isoformat() + 'Z' if d.last_seen else None}
-        for d in critical if d.id not in seen
+        for d in expected_critical if d.id not in seen
     ]
     return {
         'total_devices': total,
         'monitored_devices': len(monitored),
         'devices_up': len(seen),
         'devices_down': len(monitored) - len(seen),
-        'critical_devices': len(critical),
-        'critical_devices_up': len(critical) - len(critical_attention),
+        'critical_devices': len(expected_critical),
+        'critical_devices_up': len(expected_critical) - len(critical_attention),
+        'critical_devices_paused': len(critical) - len(expected_critical),
         'critical_attention': critical_attention,
         'devices_unknown': total - len(monitored),
         'active_alerts': Alert.query.filter_by(resolved=False).count(),

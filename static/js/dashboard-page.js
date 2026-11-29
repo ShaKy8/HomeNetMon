@@ -107,6 +107,7 @@ function initializeSocket() {
         status: data.status, last_check: data.last_check, check_interval: wanState?.check_interval,
         gateway: {ip: data.gateway_ip, up: data.gateway_up},
         internet: {target: data.target, up: data.internet_up},
+        service_checks: data.service_checks ?? wanState?.service_checks,
     }));
     socket.on('alert_update', debounce(() => {
         if (!document.hidden) {
@@ -501,6 +502,36 @@ function setSignal(id, label, tone, timeId, time) {
     document.getElementById(timeId).textContent = time;
 }
 
+function renderServiceChecks(gatewayReachable) {
+    const services = wanState?.service_checks;
+    const issues = [];
+    for (const [kind, target, label, passing] of [
+        ['dns', services?.dns_name, 'DNS lookup', 'Resolved'],
+        ['http', services?.http_url, 'Web service', 'Responding'],
+    ]) {
+        const result = services?.checks?.[kind];
+        const problem = kind === 'http' ? services?.http_problem : null;
+        const checked = checkedTime(result?.checked_at);
+        const stale = checked && Date.now() - Date.parse(result.checked_at) > 3000 * (services.check_interval || 120);
+        const failed = checked && result?.up === false;
+        const up = checked && result?.up === true;
+        const status = !services ? (wanState === undefined ? 'Checking…' : 'Status unavailable') :
+            !target ? 'Disabled' : problem ? 'Needs configuration' : stale ? 'Check is stale' :
+            up ? passing : failed ? 'Failed' : 'Waiting for first check';
+        const detail = [problem || result?.detail, checked ? `Checked at ${checked}` : ''].filter(Boolean).join(' · ');
+        setSignal(`overview-${kind}`, status, problem || stale || failed ? 'attention' : up ? 'good' : '',
+            `overview-${kind}-detail`, detail);
+        if (target && (problem || stale || failed)) {
+            const reason = problem || (stale ? `Last checked at ${checked}` : result.detail);
+            const outcome = problem ? 'needs configuration' : stale ? 'is stale' : 'failed';
+            issues.push({label: `${label} ${outcome}`,
+                detail: [gatewayReachable ? 'Gateway reachable' : '', reason].filter(Boolean).join(' · '),
+                href: '/settings#services'});
+        }
+    }
+    return issues;
+}
+
 function renderOverview() {
     if (inventoryView) return;
     const checked = checkedTime(wanState?.last_check);
@@ -519,11 +550,15 @@ function renderOverview() {
     }
     const criticalTotal = latestSummary?.critical_devices;
     const criticalUp = latestSummary?.critical_devices_up;
+    const criticalPaused = latestSummary?.critical_devices_paused || 0;
     const criticalAsOf = checkedTime(latestSummary?.timestamp);
+    const criticalNotes = [criticalPaused ? `${criticalPaused} with sleep or maintenance active` : '',
+        criticalAsOf ? `Reported at ${criticalAsOf}` : ''].filter(Boolean).join(' · ');
     setSignal('overview-critical', criticalTotal ? `${criticalUp} of ${criticalTotal} online` :
-        criticalTotal === 0 ? 'None monitored' : latestSummary === undefined ? 'Checking…' : 'Status unavailable',
+        criticalTotal === 0 ? (criticalPaused ? 'None expected online' : 'None monitored') :
+            latestSummary === undefined ? 'Checking…' : 'Status unavailable',
         criticalTotal > 0 && criticalUp === criticalTotal ? 'good' : criticalTotal > criticalUp ? 'attention' : '',
-        'overview-critical-time', criticalAsOf ? `Reported at ${criticalAsOf}` : '');
+        'overview-critical-time', criticalNotes);
     const monitorTime = checkedTime(monitorStatus?.checkedAt);
     setSignal('overview-monitor', monitorStatus ? (monitorStatus.healthy ? 'Healthy' : 'Degraded') :
         monitorStatus === undefined ? 'Checking…' : 'Status unavailable',
@@ -544,6 +579,7 @@ function renderOverview() {
     if (monitorStatus && !monitorStatus.healthy) {
         issues.push({label: 'Some background checks are stale', detail: 'Review service health for the affected checks.', href: '/about'});
     }
+    issues.push(...renderServiceChecks(checked && !stale && wanState.gateway?.up === true));
 
     for (const group of groups) {
         const first = localDateTime(group.first_at);
@@ -623,7 +659,7 @@ function filterAndDisplayDevices() {
             const notes = (device.notes || '').toLowerCase();
             return name.includes(filters.search) ||
                    ip.includes(filters.search) ||
-                   status.includes(filters.search) || deviceStatusLabels[status].toLowerCase().includes(filters.search) ||
+                   status.includes(filters.search) || deviceStatusText(device, status).toLowerCase().includes(filters.search) ||
                    tags.includes(filters.search) ||
                    notes.includes(filters.search);
         });
@@ -720,7 +756,7 @@ function createTriageRow(device) {
     const identity = [device.vendor, device.mac_address].filter(Boolean).join(' · ');
     return `
         <tr data-device-id="${device.id}" class="triage-row">
-            <td><span class="status-dot status-${status}" aria-hidden="true"></span> <span class="device-status-label">${deviceStatusLabels[status]}</span></td>
+            <td><span class="status-dot status-${status}" aria-hidden="true"></span> <span class="device-status-label">${deviceStatusText(device, status)}</span></td>
             <td>
                 <input type="text" class="form-control form-control-sm triage-name" maxlength="255"
                        value="${esc(device.custom_name || '')}" placeholder="${esc(device.hostname || device.ip_address || 'name')}">
@@ -800,6 +836,11 @@ function displayGridView(devices) {
 // Create device card HTML
 const deviceStatusLabels = {up: 'Online', down: 'Offline', warning: 'Warning', unknown: 'Unknown', unmonitored: 'Not monitored'};
 
+function deviceStatusText(device, status) {
+    const expectation = {maintenance: 'Maintenance', may_sleep: 'May sleep'}[device.availability_expectation];
+    return device.is_monitored && expectation ? `${deviceStatusLabels[status]} · ${expectation}` : deviceStatusLabels[status];
+}
+
 function inventoryStatus(device) {
     if (!device.is_monitored) return 'unmonitored';
     return Object.hasOwn(deviceStatusLabels, device.status) ? device.status : 'unknown';
@@ -820,7 +861,7 @@ function createDeviceCard(device) {
                 ${esc(name)}${groupBadge(device)}
             </div>
             <div class="device-ip">${esc(device.ip_address)}</div>
-            <span class="device-status-label">${deviceStatusLabels[statusClass]}</span>
+            <span class="device-status-label">${deviceStatusText(device, statusClass)}</span>
             ${tagChips(device)}
             <div class="device-stats">
                 <span><i class="bi bi-lightning"></i> ${responseTime}</span>
@@ -854,7 +895,7 @@ function createDeviceRow(device) {
 
     return `
         <tr data-device-id="${device.id}">
-            <td><span class="status-dot status-${statusClass}" aria-hidden="true"></span> <span class="device-status-label">${deviceStatusLabels[statusClass]}</span></td>
+            <td><span class="status-dot status-${statusClass}" aria-hidden="true"></span> <span class="device-status-label">${deviceStatusText(device, statusClass)}</span></td>
             <td><a href="/device/${Number(device.id)}">${esc(name)}</a>${groupBadge(device)}</td>
             <td style="font-family: monospace;">${esc(device.ip_address)}</td>
             <td>${responseTime}</td>
@@ -1303,7 +1344,7 @@ function updateDeviceCardInPlace(device) {
     if (card) {
         const dot = card.querySelector('.status-dot');
         if (dot) dot.className = `status-dot status-${statusClass}`;
-        card.querySelector('.device-status-label').textContent = deviceStatusLabels[statusClass];
+        card.querySelector('.device-status-label').textContent = deviceStatusText(device, statusClass);
         const stats = card.querySelectorAll('.device-stats span');
         if (stats[0]) stats[0].innerHTML = `<i class="bi bi-lightning"></i> ${responseTime}`;
         if (stats[1]) stats[1].innerHTML = `<i class="bi bi-clock"></i> ${lastSeen}`;
@@ -1315,7 +1356,7 @@ function updateDeviceCardInPlace(device) {
         const dot = cells[0] && cells[0].querySelector('.status-dot');
         if (dot) dot.className = `status-dot status-${statusClass}`;
         const label = cells[0]?.querySelector('.device-status-label');
-        if (label) label.textContent = deviceStatusLabels[statusClass];
+        if (label) label.textContent = deviceStatusText(device, statusClass);
         if (filters.needsAttention) {
             if (cells[5]) cells[5].textContent = lastSeen;
             return;

@@ -11,10 +11,14 @@ from flask import Blueprint, current_app, jsonify, request
 from sqlalchemy import func, or_
 from sqlalchemy.orm import joinedload
 
+from api.config import _set
 from api.rate_limited_endpoints import create_endpoint_limiter
-from core.error_handler import ValidationError, handle_errors
+from core.error_handler import DatabaseError, ValidationError, handle_errors
+from core.host_policy import lan_service_url_problem
 from models import Alert, Device, InterfaceBandwidth, MonitoringData, db
 from monitoring.monitor import DeviceMonitor
+from monitoring.service_checks import DNS_KEY, DNS_NAME_ERROR, HTTP_KEY, valid_dns_name
+from services.device_counts import current_network_range
 from services.overview_changes import recent_overview_changes
 from services.overview_issues import active_overview
 from services.pagination import create_pagination_response, paginator
@@ -1011,6 +1015,47 @@ def get_wan_status():
         return jsonify({'error': str(e)}), 500
 
 
+@monitoring_bp.route('/service-checks', methods=['GET'])
+@create_endpoint_limiter('relaxed')
+def get_service_checks():
+    """Current service check configuration and the latest background results."""
+    return jsonify(current_app.wan_monitor.service_checks.snapshot())
+
+
+@monitoring_bp.route('/service-checks', methods=['PUT'])
+@create_endpoint_limiter('strict')
+@handle_errors()
+def update_service_checks():
+    """Save an updated resolver hostname or the optional LAN HTTP URL."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not ({'dns_name', 'http_url'} & data.keys()):
+        raise ValidationError('Provide dns_name or http_url.')
+
+    changes = []
+    if 'dns_name' in data:
+        name = data['dns_name']
+        name = name.strip() if isinstance(name, str) else name
+        if not valid_dns_name(name):
+            raise ValidationError(DNS_NAME_ERROR, field='dns_name')
+        changes.append(('dns_name', DNS_KEY, name.removesuffix('.').lower(), 'DNS check hostname'))
+    if 'http_url' in data:
+        url = data['http_url']
+        url = url.strip() if isinstance(url, str) else url
+        problem = url != '' and lan_service_url_problem(url, current_network_range())
+        if problem:
+            raise ValidationError(problem, field='http_url')
+        changes.append(('http_url', HTTP_KEY, url, 'Optional LAN HTTP check URL'))
+
+    updated_fields = []
+    for field, key, value, description in changes:
+        success, _ = _set(key, value, description)
+        if not success:
+            raise DatabaseError('Could not save the service check setting.', operation='update_service_checks',
+                                details={'field': field, 'updated_fields': updated_fields})
+        updated_fields.append(field)
+    return jsonify(current_app.wan_monitor.service_checks.snapshot())
+
+
 @monitoring_bp.route('/overview', methods=['GET'])
 @create_endpoint_limiter('relaxed')
 @handle_errors()
@@ -1083,6 +1128,7 @@ def get_monitoring_summary():
             'active_alerts': active_alerts,
             'critical_devices': counts['critical_devices'],
             'critical_devices_up': counts['critical_devices_up'],
+            'critical_devices_paused': counts['critical_devices_paused'],
             'critical_attention': counts['critical_attention'],
             'avg_response_time': round(avg_response_time, 2),
             'network_uptime': network_uptime,

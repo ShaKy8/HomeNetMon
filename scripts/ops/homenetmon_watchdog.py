@@ -370,7 +370,6 @@ def run_check(settings: dict, now: float, deps: Deps | None = None) -> int:
                     failed_push = True
             else:
                 _reset(state)
-            deps.heartbeat(settings['heartbeat_url'])      # healthy: the external service sees us alive
         else:
             if not state.get('fails'):
                 state['down_since'] = now
@@ -393,12 +392,24 @@ def run_check(settings: dict, now: float, deps: Deps | None = None) -> int:
                         state['alerted'] = True
                         state['alerted_kind'] = kind
                         state['last_alert'] = now
-                        if kind == DOWN:
-                            deps.heartbeat(settings['heartbeat_url'], '/fail')   # a second path if ntfy.sh itself is down
                     else:
                         failed_push = True
-            if not (state.get('alerted') and state.get('kind') == DOWN):
-                deps.heartbeat(settings['heartbeat_url'])      # the machine and this watchdog are alive
+
+        # The external check must work even if ntfy is unreachable, including after a failed BACK push.
+        heartbeat_url = settings['heartbeat_url']
+        if heartbeat_url:
+            if kind == OK:
+                state.pop('heartbeat_fails', None)
+            else:
+                state['heartbeat_fails'] = state.get('heartbeat_fails', 0) + 1
+            if kind != DOWN:
+                state.pop('heartbeat_down_sent', None)
+            confirmed_down = kind == DOWN and state['heartbeat_fails'] >= settings['threshold'] and not paused
+            if confirmed_down:
+                if not state.get('heartbeat_down_sent') and deps.heartbeat(heartbeat_url, '/fail'):
+                    state['heartbeat_down_sent'] = True
+            elif not state.get('heartbeat_down_sent'):
+                deps.heartbeat(heartbeat_url)
 
         save_state(directory, state)
         return 1 if failed_push else 0

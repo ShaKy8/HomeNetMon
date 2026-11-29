@@ -24,6 +24,7 @@ from config import Config
 from core.health import record_heartbeat
 from models import Alert, Configuration, Device, WanCheck, db
 from monitoring.ping import ping_host
+from monitoring.service_checks import CHECK_INTERVAL, ServiceChecks, read_settings
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,7 @@ class WanMonitor:
         self._stop_event = threading.Event()
         self.is_running = False
         self._gateway_cache: tuple[str | None, float] = (None, 0.0)
+        self.service_checks = ServiceChecks()
         self.state = {
             'gateway_ip': None, 'gateway_up': None, 'gateway_rtt_ms': None,
             'target': None, 'internet_up': None, 'target_rtt_ms': None,
@@ -185,7 +187,8 @@ class WanMonitor:
         if socketio is None:
             return
         try:
-            socketio.emit('wan_status', dict(self.state), room='updates_monitoring_summary')
+            socketio.emit('wan_status', {**self.state, 'service_checks': self.service_checks.snapshot()},
+                          room='updates_monitoring_summary')
         except Exception as e:
             logger.debug(f"wan_status emit skipped: {e}")
 
@@ -213,6 +216,7 @@ class WanMonitor:
             'availability_pct': round(up / total * 100, 1) if total else None,
             'avg_rtt_ms': round(sum(rtts) / len(rtts), 1) if rtts else None,
             'check_interval': self.interval(),
+            'service_checks': self.service_checks.snapshot(),
             'timeline': timeline,
         }
 
@@ -221,21 +225,36 @@ class WanMonitor:
         self.is_running = True
         self._stop_event.clear()
         logger.info("Starting WAN monitor")
+        next_wan = next_services = time.monotonic()
         while not self._stop_event.is_set():
             record_heartbeat('WanMonitor')
-            wait = DEFAULTS['wan_check_interval']
-            try:
-                with self.app.app_context():
-                    self.check_once()
-                    wait = self.interval()
-            except Exception as e:
-                logger.error(f"WAN check failed: {e}")
+            if time.monotonic() >= next_wan:
+                wait = DEFAULTS['wan_check_interval']
                 try:
                     with self.app.app_context():
-                        db.session.rollback()
-                except Exception:
-                    pass
-            self._stop_event.wait(wait)
+                        self.check_once()
+                        wait = self.interval()
+                except Exception as e:
+                    logger.error(f"WAN check failed: {e}")
+                    try:
+                        with self.app.app_context():
+                            db.session.rollback()
+                    except Exception:
+                        pass
+                next_wan = time.monotonic() + wait
+
+            if not self._stop_event.is_set() and time.monotonic() >= next_services:
+                try:
+                    with self.app.app_context():
+                        settings = read_settings()
+                    self.service_checks.run(settings, self._stop_event)
+                    with self.app.app_context():
+                        self._push()
+                except Exception as e:
+                    logger.error(f"Service checks failed: {e}")
+                next_services = time.monotonic() + CHECK_INTERVAL
+
+            self._stop_event.wait(max(0, min(next_wan, next_services) - time.monotonic()))
         self.is_running = False
 
     def stop(self):

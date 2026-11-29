@@ -1,10 +1,10 @@
 """Which hosts and origins are "this server", and which outbound targets are safe.
 
-One definition shared by three checks, so they cannot drift apart:
+Central definitions for host, origin and outbound URL policy:
 - the Host header of every request (stops DNS rebinding: a hostile page that rebinds its own
   name to this machine's address would otherwise become same-origin with the whole API);
 - the Origin of a Socket.IO connection;
-- webhook URLs the server is asked to call.
+- webhook URLs and private LAN service checks the server is asked to call.
 
 Accepted names: loopback, private / link-local / CGNAT (Tailscale) addresses, bare,
 ``.local``, ``.lan`` and ``.home.arpa`` names, this node's Tailscale MagicDNS name, the host of ``BASE_URL``, and
@@ -17,7 +17,7 @@ import ipaddress
 import logging
 import re
 import socket
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 from config import Config
 from constants import CGNAT_NETWORK
@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 
 # One label, optionally under a suffix that is never delegated in public DNS (mDNS, router DNS, RFC 8375).
 _LOCAL_NAME = re.compile(r'^[a-z0-9\-]+(\.(local|lan|home\.arpa))?$')
+_RFC1918 = tuple(ipaddress.IPv4Network(network) for network in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
 
 
 def _hostname(value: str) -> str | None:
@@ -102,4 +103,32 @@ def outbound_url_problem(url: str, resolve=socket.getaddrinfo) -> str | None:
     for ip in addresses:
         if ip.is_loopback or ip.is_link_local or ip.is_unspecified or ip.is_multicast:
             return 'must not point at this machine or a link-local address'
+    return None
+
+
+def lan_service_url_problem(url: str, network_range: str) -> str | None:
+    """Allow a direct HTTP(S) check only to a literal RFC1918 host on this LAN."""
+    if not isinstance(url, str) or len(url) > 2048 or not all('!' <= char <= '~' for char in url):
+        return 'Enter a valid HTTP or HTTPS URL.'
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+    except ValueError:
+        return 'Enter a valid HTTP or HTTPS URL with a valid port.'
+    if '@' in parsed.netloc or '#' in url or '\\' in url:
+        return 'Remove credentials, fragments or backslashes from the URL.'
+    if parsed.scheme not in ('http', 'https') or not parsed.hostname or port == 0 or parsed.netloc.endswith(':'):
+        return 'Enter an HTTP or HTTPS URL with a valid host and port.'
+    try:
+        address = ipaddress.IPv4Address(parsed.hostname)
+    except ValueError:
+        return 'Use a literal private IPv4 address for the HTTP check.'
+    try:
+        network = ipaddress.IPv4Network(network_range, strict=False)
+    except (ValueError, TypeError):
+        return 'Set a valid IPv4 home subnet before enabling an HTTP check.'
+    if address not in network or not any(address in private_range for private_range in _RFC1918):
+        return 'Use a private IPv4 address inside the configured home subnet.'
+    if network.prefixlen < 31 and address in (network.network_address, network.broadcast_address):
+        return 'Use a host address inside the configured home subnet.'
     return None

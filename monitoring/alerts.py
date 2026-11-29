@@ -6,7 +6,7 @@ import requests
 from datetime import datetime, timedelta
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
-from models import db, Device, Alert, MonitoringData, Configuration, PerformanceMetrics
+from models import db, Device, Alert, MonitoringData, Configuration, PerformanceMetrics, AVAILABILITY_ALERT_TYPES
 from config import Config
 from constants import ALERT_STARTUP_GRACE_SECONDS, DEFAULT_DEVICE_DOWN_MINUTES, DEFAULT_HIGH_LATENCY_MS
 from monitoring.notification_policy import NotificationPolicy
@@ -97,8 +97,8 @@ class AlertManager:
                 critical_minutes = min(regular_minutes, self.alert_thresholds['device_down_minutes_critical'])
 
                 for device in all_devices:
-                    if not device.alerts_on_down:
-                        continue        # phones, Apple devices, unknowns: presence is tracked, silence is policy
+                    if not device.alerts_on_down or device.availability_expectation() != 'expected_online':
+                        continue
                     # Determine threshold based on device criticality
                     threshold_minutes = critical_minutes if self.is_critical_device(device) else regular_minutes
 
@@ -166,6 +166,8 @@ class AlertManager:
                 ).all()
 
                 for device in devices:
+                    if device.availability_expectation() != 'expected_online':
+                        continue
                     avg_latency = db.session.query(
                         db.func.avg(MonitoringData.response_time)
                     ).filter(
@@ -651,6 +653,10 @@ This is an automated message from HomeNetMon.
         this so suppression windows, dedup and the notification policy apply uniformly.
         ``resolved=True`` records an informational, already-closed alert (recoveries).
         """
+        if alert_type in AVAILABILITY_ALERT_TYPES:
+            device = db.session.get(Device, device_id, populate_existing=True)
+            if device is not None and device.availability_expectation() != 'expected_online':
+                return None
         existing = Alert.query.filter_by(device_id=device_id, alert_type=alert_type,
                                          alert_subtype=subtype, resolved=False).first()
         if existing:

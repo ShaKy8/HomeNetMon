@@ -429,6 +429,92 @@ test.describe('Dashboard', () => {
   });
 });
 
+test.describe('Service checks and availability', () => {
+  test('Overview separates DNS and web results and opens their settings', async ({ page }) => {
+    const stamp = new Date().toISOString();
+    const saved = {dns_name: 'example.com', http_url: 'http://192.168.1.10/', check_interval: 120,
+      checks: {dns: {up: false, checked_at: stamp, detail: 'DNS query timed out'},
+        http: {up: true, checked_at: stamp, detail: 'HTTP 200'}}};
+    let submitted;
+    await page.route('**/api/monitoring/wan?hours=1', route => route.fulfill({json: {
+      last_check: stamp, gateway: {up: true}, internet: {up: true}, service_checks: saved,
+    }}));
+    await page.route('**/api/monitoring/service-checks', route => {
+      if (route.request().method() === 'PUT') {
+        submitted = route.request().postDataJSON();
+        if (submitted.http_url) return route.fulfill({status: 400, json: {
+          message: 'Use a private IPv4 address inside the configured home subnet.', details: {field: 'http_url'},
+        }});
+        Object.assign(saved, submitted);
+      }
+      return route.fulfill({json: saved});
+    });
+
+    await page.goto('/');
+    await expect(page.locator('#overview-dns')).toHaveText('Failed');
+    await expect(page.locator('#overview-http')).toHaveText('Responding');
+    await expect(page.locator('#overview-issues')).toContainText('Gateway reachable · DNS query timed out');
+    await page.getByRole('link', {name: 'DNS lookup failed'}).click();
+    await expect(page).toHaveURL(/\/settings#services$/);
+    const url = page.getByLabel('HTTP URL');
+    await expect(url).toHaveValue(saved.http_url);
+    await url.fill('http://198.51.100.10/');
+    await page.getByRole('button', {name: 'Save service checks'}).click();
+    await expect(url).toHaveAttribute('aria-invalid', 'true');
+    await url.fill('');
+    await page.getByRole('button', {name: 'Save service checks'}).click();
+    await expect(page.locator('#services-status')).toHaveText('Changes saved.');
+    expect(submitted).toEqual({http_url: ''});
+  });
+
+  test('device expectations save while keeping the measured device status', async ({ page }) => {
+    const id = 2026;
+    const device = {id, display_name: 'Lab device', custom_name: 'Lab device', device_type: 'computer',
+      ip_address: '192.168.1.20', status: 'down', is_monitored: true, alerts_on_down: true, tags: [],
+      critical_override: null, is_critical: false, may_sleep: false, maintenance_until: null,
+      availability_expectation: 'expected_online'};
+    const updates = [];
+    await page.route(`**/api/devices/${id}`, route => {
+      if (route.request().method() === 'PUT') {
+        const update = route.request().postDataJSON();
+        updates.push(update);
+        Object.assign(device, update);
+        device.is_critical = device.critical_override === true;
+        device.availability_expectation = device.maintenance_until ? 'maintenance' : device.may_sleep ? 'may_sleep' : 'expected_online';
+      }
+      return route.fulfill({json: {success: true, device}});
+    });
+
+    await page.goto(`/device/${id}`);
+    await expect(page.locator('#device-availability-expectation')).toHaveText('Expected online');
+    await page.getByRole('button', {name: 'Edit', exact: true}).click();
+    await page.getByLabel('Importance').selectOption('true');
+    await page.getByLabel('May sleep').check();
+    const deadline = await page.evaluate(() => {
+      const date = new Date(Date.now() + 3600000);
+      return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    });
+    await page.getByLabel('Maintenance until').fill(deadline);
+    await page.getByRole('button', {name: 'Save Changes'}).click();
+    await expect(page.locator('#device-availability-expectation')).toContainText('Essential · Maintenance until');
+    await expect(page.locator('#device-status')).toContainText('Offline');
+    expect(updates[0]).toMatchObject({critical_override: true, may_sleep: true, maintenance_until: expect.stringMatching(/Z$/)});
+
+    await page.getByRole('button', {name: 'Edit', exact: true}).click();
+    await page.getByLabel('Custom name').fill('New name');
+    await page.getByRole('button', {name: 'Save Changes'}).click();
+    await expect.poll(() => updates.length).toBe(2);
+    expect(updates[1]).not.toHaveProperty('maintenance_until');
+    await expect(page.locator('#editDeviceModal')).toBeHidden();
+
+    await page.getByRole('button', {name: 'Edit', exact: true}).click();
+    await page.getByLabel('Maintenance until').fill('');
+    await page.getByRole('button', {name: 'Save Changes'}).click();
+    await expect(page.locator('#device-availability-expectation')).toHaveText('Essential · May sleep');
+    expect(updates[2]).toHaveProperty('maintenance_until', null);
+  });
+});
+
 test.describe('Alerts page', () => {
   test('exact alerts and device return links preserve context', async ({ page }) => {
     const alert = {

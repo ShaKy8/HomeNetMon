@@ -4,6 +4,16 @@ All notable changes to HomeNetMon will be documented in this file.
 
 ## [Unreleased]
 
+## [2.14.0] - 2026-11-29
+
+### Added
+- Overview reports DNS resolution and the response from an optional LAN web service alongside reachability.
+- Device importance, sleep expectations, and expiring maintenance windows make availability alerts reflect device use.
+
+### Fixed
+- The watchdog reports confirmed downtime off-host even when primary push delivery fails.
+- The backup restore guide queries the current bandwidth table during verification.
+
 ## [2.13.0] - 2026-11-29
 
 ### Added

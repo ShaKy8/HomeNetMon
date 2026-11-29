@@ -77,6 +77,9 @@
         <a href="#network" class="settings-nav-item" data-section="network" aria-current="location">
             <i class="bi bi-router" aria-hidden="true"></i> Monitoring
         </a>
+        <a href="#services" class="settings-nav-item" data-section="services">
+            <i class="bi bi-check2-circle" aria-hidden="true"></i> Service checks
+        </a>
         <a href="#alerts" class="settings-nav-item" data-section="alerts">
             <i class="bi bi-bell" aria-hidden="true"></i> Notifications
         </a>
@@ -190,6 +193,31 @@
             <div class="settings-actions">
                 <button type="button" class="btn-modern" id="network-discard" onclick="discardSettings('network')" disabled>Discard changes</button>
                 <button type="submit" form="network-settings-form" class="btn-modern btn-primary" id="network-save" disabled>Save monitoring</button>
+            </div>
+        </div>
+
+        <div class="settings-section" id="services">
+            <h2>Service checks</h2>
+            <form id="services-settings-form">
+                <fieldset id="services-fields" disabled>
+                    <div class="form-group">
+                        <label for="service-dns-name" class="form-label">DNS name</label>
+                        <input type="text" class="form-control" id="service-dns-name" maxlength="253" required
+                               placeholder="example.com" aria-describedby="service-dns-help">
+                        <p id="service-dns-help" class="form-text">HomeNetMon checks whether its configured DNS resolver can look up this name.</p>
+                    </div>
+                    <div class="form-group">
+                        <label for="service-http-url" class="form-label">HTTP URL</label>
+                        <input type="url" class="form-control" id="service-http-url" maxlength="2048"
+                               placeholder="http://192.168.1.10/" aria-describedby="service-http-help">
+                        <p id="service-http-help" class="form-text">Use a web endpoint with an IPv4 address on the monitored LAN. Leave blank to disable this check.</p>
+                    </div>
+                </fieldset>
+            </form>
+            <p id="services-status" class="settings-status mt-3" role="status">Loading saved settings…</p>
+            <div class="settings-actions">
+                <button type="button" class="btn-modern" id="services-discard" onclick="discardSettings('services')" disabled>Discard changes</button>
+                <button type="submit" form="services-settings-form" class="btn-modern btn-primary" id="services-save" disabled>Save service checks</button>
             </div>
         </div>
 
@@ -402,6 +430,7 @@ const settingsFields = {
         'data-retention-days': 'data_retention_days',
         'stale-device-days': 'stale_device_days',
     },
+    services: {'service-dns-name': 'dns_name', 'service-http-url': 'http_url'},
     interface: {'dashboard-title': 'dashboard_title'},
     alerts: {
         'device-down-threshold': 'device_down_threshold',
@@ -458,7 +487,7 @@ window.addEventListener('beforeunload', event => {
 function setupSettingsNavigation() {
     function activateSection() {
         const hash = window.location.hash.slice(1);
-        const name = ['network', 'alerts', 'interface', 'system'].includes(hash) ? hash :
+        const name = ['network', 'services', 'alerts', 'interface', 'system'].includes(hash) ? hash :
             ['history', 'about'].includes(hash) ? 'system' : 'network';
         document.querySelectorAll('.settings-nav-item').forEach(nav => {
             if (nav.dataset.section === name) nav.setAttribute('aria-current', 'location');
@@ -553,6 +582,12 @@ function loadCurrentSettings() {
     }).catch(error => {
         showSettingsState('alerts', 'Could not load saved settings. Reload this page to retry. ' + error.message, 'error');
     });
+
+    apiRequest('/api/monitoring/service-checks').then(values => {
+        loadSection('services', values);
+    }).catch(error => {
+        showSettingsState('services', 'Could not load saved settings. Reload this page to retry. ' + error.message, 'error');
+    });
 }
 
 function discardSettings(section) {
@@ -617,15 +652,16 @@ async function saveSettings(section) {
     showSettingsState(section, 'Saving…', '');
     let saveError;
     try {
-        const endpoint = {network: '/api/config/network', alerts: '/api/config/alerts',
+        const endpoint = {network: '/api/config/network', alerts: '/api/config/alerts', services: '/api/monitoring/service-checks',
             interface: '/api/config/dashboard_title'}[section];
         const payload = section === 'interface' ? {value: body.dashboard_title} : body;
         const result = await apiRequest(endpoint, {method: 'PUT', body: payload});
-        markApplied(section, result.updated_fields || Object.keys(body), body);
+        if (section === 'services') loadSection(section, result);
+        else markApplied(section, result.updated_fields || Object.keys(body), body);
         historyLoaded = false;
     } catch (error) {
         saveError = error;
-        markApplied(section, error.data?.updated_fields || [], body);
+        markApplied(section, error.data?.updated_fields || error.data?.details?.updated_fields || [], body);
         historyLoaded = false;
     } finally {
         fields.disabled = false;
@@ -634,10 +670,11 @@ async function saveSettings(section) {
         showSettingsState(section, 'Changes saved.', 'saved');
         return;
     }
-    const updated = saveError.data?.updated_fields;
+    const updated = saveError.data?.updated_fields ?? saveError.data?.details?.updated_fields;
     const message = updated?.length ? 'Some changes were saved. ' : updated ? '' : 'Save could not be confirmed. ';
     showSettingsState(section, message + saveError.message, 'error');
-    const entry = Object.entries(settingsFields[section]).find(([, key]) => key === saveError.data?.field);
+    const failedField = saveError.data?.field ?? saveError.data?.details?.field;
+    const entry = Object.entries(settingsFields[section]).find(([, key]) => key === failedField);
     if (entry) showFieldError(section, entry[0], saveError.message);
 }
 

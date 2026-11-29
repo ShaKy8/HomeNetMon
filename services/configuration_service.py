@@ -8,7 +8,10 @@ import requests
 from datetime import datetime, timedelta
 from typing import Dict, Any, List, Optional, Callable
 from dataclasses import dataclass
+from core.host_policy import lan_service_url_problem
 from models import db, Configuration, ConfigurationHistory
+from monitoring.service_checks import DNS_KEY, DNS_NAME_ERROR, HTTP_KEY, valid_dns_name
+from services.device_counts import current_network_range
 
 logger = logging.getLogger(__name__)
 
@@ -147,6 +150,11 @@ class ConfigurationService:
             'wan_gateway_ip': ConfigValidationRule(
                 validator=lambda v: (not v) or self._validate_ip_list(v),
                 error_message="Gateway override must be an IP address (or empty to auto-detect)"
+            ),
+            DNS_KEY: ConfigValidationRule(validator=valid_dns_name, error_message=DNS_NAME_ERROR),
+            HTTP_KEY: ConfigValidationRule(
+                validator=lambda v: v == '' or lan_service_url_problem(v, current_network_range()) is None,
+                error_message='Use a private IPv4 HTTP or HTTPS URL inside the configured home subnet.'
             ),
             'security_scan_interval_hours': ConfigValidationRule(
                 validator=lambda v: self._validate_integer_range(v, 1, 168),

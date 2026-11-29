@@ -58,8 +58,8 @@ heartbeat below.
 
 **Heartbeat (optional, recommended).** A free dead-man's-switch service such as healthchecks.io expects
 a ping every minute and alerts you when the pings stop, which is the only way to hear about a dead
-machine in real time. It also gets an immediate `/fail` ping when the watchdog confirms DOWN, a second
-path if ntfy.sh itself is unreachable. Create a check with period 1 minute and grace 5 minutes, add the
+machine in real time. The watchdog sends `/fail` independently of push delivery when it confirms DOWN.
+It retries a failed delivery and resumes healthy pings on recovery. Create a check with period 1 minute and grace 5 minutes, add the
 notification integration you want (ntfy or email), then put its ping URL in `.env` as
 `WATCHDOG_HEARTBEAT_URL=...` (it is read on every run, no restart needed). The URL is a secret: `.env`
 is gitignored. Pings leave the machine; nothing connects in.

@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import func
 from sqlalchemy.orm import joinedload
 
-from models import Alert
+from models import AVAILABILITY_ALERT_TYPES, Alert
 
 
 _SEVERITY = {'critical': 5, 'high': 4, 'warning': 3, 'medium': 2, 'low': 1, 'info': 0}
@@ -77,8 +77,12 @@ def active_overview(*, as_of: datetime | None = None):
         Alert.created_at.desc().nullslast(), Alert.id.desc()
     ).all()
 
+    visible = [alert for alert in alerts if not (
+        alert.alert_type in AVAILABILITY_ALERT_TYPES and alert.device is not None
+        and alert.device.availability_expectation(at=as_of) != 'expected_online'
+    )]
     groups = defaultdict(list)
-    for alert in alerts:
+    for alert in visible:
         if alert.alert_type not in _RECOVERY_TYPES:
             groups[_alert_key(alert)].append(alert)
     selected = sorted(groups.values(), key=_group_priority, reverse=True)[:5]
@@ -118,5 +122,5 @@ def active_overview(*, as_of: datetime | None = None):
         'issues': issues,
         'issue_count': len(groups),
         'open_alerts': len(alerts),
-        'connectivity': _connectivity(alerts),
+        'connectivity': _connectivity(visible),
     }

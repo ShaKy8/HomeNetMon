@@ -266,12 +266,13 @@
 
     <div class="d-flex justify-content-between align-items-center flex-wrap gap-3">
         <div>
-            <h1 id="device-title" class="mb-2"><i class="bi bi-router"></i> Loading...</h1>
+            <h1 id="device-title" class="mb-2"><i class="bi bi-router" aria-hidden="true"></i> Loading...</h1>
             <div id="device-status" class="status-indicator">
                 <span class="status-dot"></span>
                 <span>Checking status…</span>
             </div>
             <p id="device-identity" class="mt-2 mb-0"></p>
+            <p id="device-availability-expectation" class="small mt-1 mb-0" hidden></p>
         </div>
 
         <div class="device-actions">
@@ -288,7 +289,7 @@
                 </ul>
             </div>
             <button class="btn-modern btn-secondary" id="edit-device-btn" data-bs-toggle="modal" data-bs-target="#editDeviceModal">
-                <i class="bi bi-pencil"></i> Edit
+                <i class="bi bi-pencil" aria-hidden="true"></i> Edit
             </button>
             <div class="dropdown">
                 <button class="btn-modern dropdown-toggle" type="button" data-bs-toggle="dropdown">More</button>
@@ -491,7 +492,30 @@
                             <option value="true">Always</option>
                             <option value="false">Never</option>
                         </select>
-                        <div class="form-text" id="edit-device-alert-help">Phones, Apple devices and unidentified hosts are silent by default; routers and servers always alert.</div>
+                        <div class="form-text" id="edit-device-alert-help">Device type and importance set the default. Sleep and maintenance pause availability alerts.</div>
+                    </div>
+                    <div class="row g-3 mb-3">
+                        <div class="col-md-6">
+                            <label for="edit-device-critical" class="form-label">Importance</label>
+                            <select class="form-select" id="edit-device-critical">
+                                <option value="inherit">Automatic</option>
+                                <option value="true">Essential</option>
+                                <option value="false">Standard</option>
+                            </select>
+                        </div>
+                        <div class="col-md-6">
+                            <label for="edit-device-maintenance" class="form-label">Maintenance until</label>
+                            <input type="datetime-local" class="form-control" id="edit-device-maintenance"
+                                   aria-describedby="edit-device-maintenance-help">
+                            <div id="edit-device-maintenance-help" class="form-text">Starts immediately. Choose a time within 7 days or clear it to end maintenance.</div>
+                        </div>
+                        <div class="col-12">
+                            <div class="form-check">
+                                <input type="checkbox" class="form-check-input" id="edit-device-may-sleep">
+                                <label for="edit-device-may-sleep" class="form-check-label">May sleep</label>
+                            </div>
+                            <div class="form-text">Continue monitoring, with availability alerts paused for a device that often sleeps.</div>
+                        </div>
                     </div>
                 </form>
             </div>
@@ -625,7 +649,7 @@ function fmtPct(value) {
 
 function updateDeviceInfo(device) {
     const title = device.display_name || device.hostname || device.ip_address || `Device ${device.id}`;
-    document.getElementById('device-title').innerHTML = `<i class="bi bi-router"></i> ${escapeHtml(title)}`;
+    document.getElementById('device-title').innerHTML = `<i class="bi bi-router" aria-hidden="true"></i> ${escapeHtml(title)}`;
     document.title = `${title} - HomeNetMon`;
     document.getElementById('device-identity').textContent = [
         device.ip_address, device.vendor, device.device_type,
@@ -638,6 +662,13 @@ function updateDeviceInfo(device) {
     statusElement.className = `status-indicator status-${status}`;
     statusElement.innerHTML = `<span class="status-dot status-${status}"></span><span>${escapeHtml(label)}</span>` +
         (device.is_monitored && device.alerts_on_down === false ? ' <span class="badge bg-secondary ms-2" title="No down alert for this device (change under Edit)">alerts off</span>' : '');
+    const expectation = document.getElementById('device-availability-expectation');
+    const availability = device.availability_expectation === 'maintenance' && device.maintenance_until ?
+        `Maintenance until ${formatDate(device.maintenance_until)}` :
+        {may_sleep: 'May sleep', expected_online: 'Expected online'}[device.availability_expectation];
+    expectation.textContent = [device.is_critical ? 'Essential' : '', device.is_monitored ? availability : '']
+        .filter(Boolean).join(' · ');
+    expectation.hidden = !expectation.textContent;
 }
 
 let ipHistorySummary = 'loading…';
@@ -988,6 +1019,14 @@ function openEditModal() {
     document.getElementById('edit-device-monitor').checked = !!currentDevice.is_monitored;
     document.getElementById('edit-device-alert').value = currentDevice.alert_on_down === null || currentDevice.alert_on_down === undefined
         ? 'inherit' : String(!!currentDevice.alert_on_down);
+    document.getElementById('edit-device-critical').value = currentDevice.critical_override == null ?
+        'inherit' : String(currentDevice.critical_override);
+    document.getElementById('edit-device-may-sleep').checked = currentDevice.may_sleep === true;
+    const maintenance = document.getElementById('edit-device-maintenance');
+    const deadline = new Date(currentDevice.maintenance_until);
+    maintenance.value = deadline.getTime() > Date.now() ?
+        new Date(deadline.getTime() - deadline.getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
+    maintenance.dataset.saved = maintenance.value;
     document.getElementById('edit-device-tags').value = (currentDevice.tags || []).join(', ');
     document.getElementById('edit-device-notes').value = currentDevice.notes || '';
 }
@@ -1001,9 +1040,21 @@ async function saveDeviceChanges() {
         room_location: document.getElementById('edit-device-room').value.trim(),
         is_monitored: document.getElementById('edit-device-monitor').checked,
         alert_on_down: { inherit: null, true: true, false: false }[document.getElementById('edit-device-alert').value],
+        critical_override: {inherit: null, true: true, false: false}[document.getElementById('edit-device-critical').value],
+        may_sleep: document.getElementById('edit-device-may-sleep').checked,
         tags: document.getElementById('edit-device-tags').value.trim(),
         notes: document.getElementById('edit-device-notes').value.trim()
     };
+    const maintenance = document.getElementById('edit-device-maintenance');
+    if (!maintenance.reportValidity()) return;
+    if (maintenance.value !== maintenance.dataset.saved) {
+        const deadline = new Date(maintenance.value);
+        if (maintenance.value && !Number.isFinite(deadline.getTime())) {
+            showError('Enter a valid maintenance time.');
+            return;
+        }
+        body.maintenance_until = maintenance.value ? deadline.toISOString() : null;
+    }
     try {
         await apiRequest(`/api/devices/${deviceId}`, { method: 'PUT', body });
         const modal = bootstrap.Modal.getInstance(document.getElementById('editDeviceModal'));

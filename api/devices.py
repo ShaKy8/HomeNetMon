@@ -4,12 +4,12 @@ import logging
 
 import ipaddress
 from flask import Blueprint, current_app, jsonify, request, Response
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from api.rate_limited_endpoints import create_endpoint_limiter
 from core.error_handler import handle_errors, ValidationError, ResourceNotFoundError, DatabaseError
 from core.validators import InputValidator, validate_request
-from models import db, Device, MonitoringData, Alert, DeviceIpHistory
+from models import db, Device, MonitoringData, Alert, DeviceIpHistory, device_availability_expectation
 from monitoring.monitor import DeviceMonitor
 from services.discovery_history import recent_discovery
 from services.pagination import paginator, create_pagination_response
@@ -29,6 +29,25 @@ def _ip_sort_key(device_dict):
         return (0, int(ipaddress.ip_address(ip)))
     except (ValueError, TypeError):
         return (1, 0)
+
+
+def _maintenance_deadline(value):
+    if value is None:
+        return None
+    try:
+        if not isinstance(value, str) or len(value) > 64:
+            raise ValueError
+        deadline = datetime.fromisoformat(value)
+        if deadline.tzinfo is None:
+            raise ValueError
+        deadline = deadline.astimezone(timezone.utc).replace(tzinfo=None)
+    except (ValueError, OverflowError):
+        raise ValidationError('Maintenance end must be an ISO timestamp with a timezone or null',
+                              field='maintenance_until') from None
+    now = datetime.utcnow()
+    if not now < deadline <= now + timedelta(days=7):
+        raise ValidationError('Maintenance must end in the next 7 days', field='maintenance_until')
+    return deadline
 
 
 @devices_bp.route('', methods=['GET'])
@@ -121,6 +140,14 @@ def get_devices():
                 'cached': True  # Indicate this response was cached
             }
 
+        # Maintenance expiry can fall inside the device-list cache's lifetime.
+        now = datetime.utcnow()
+        response['devices'] = [
+            {**row, 'availability_expectation': device_availability_expectation(
+                row['may_sleep'], datetime.fromisoformat(row['maintenance_until'].removesuffix('Z')), at=now)}
+            if row.get('availability_expectation') == 'maintenance' else row
+            for row in response['devices']
+        ]
         return jsonify(response)
 
     except Exception as e:
@@ -451,7 +478,9 @@ def create_device():
 
 @devices_bp.route('/<int:device_id>', methods=['PUT', 'PATCH'])
 @create_endpoint_limiter('strict')
-@validate_request(allowed_fields=['ip_address', 'custom_name', 'device_type', 'device_group', 'room_location', 'device_priority', 'is_monitored', 'alert_on_down', 'hostname', 'notes', 'tags'])
+@validate_request(allowed_fields=['ip_address', 'custom_name', 'device_type', 'device_group', 'room_location',
+                                  'device_priority', 'is_monitored', 'alert_on_down', 'hostname', 'notes', 'tags',
+                                  'critical_override', 'may_sleep', 'maintenance_until'])
 @handle_errors()
 def update_device(device_id):
     """Update device details with validation"""
@@ -483,7 +512,8 @@ def update_device(device_id):
         device.ip_address = new_ip
 
     # Update and validate allowed fields
-    allowed_fields = ['custom_name', 'device_type', 'device_group', 'room_location', 'device_priority', 'is_monitored', 'alert_on_down', 'hostname', 'notes', 'tags']
+    allowed_fields = ['custom_name', 'device_type', 'device_group', 'room_location', 'device_priority', 'is_monitored',
+                      'alert_on_down', 'hostname', 'notes', 'tags', 'critical_override', 'may_sleep', 'maintenance_until']
 
     for field in allowed_fields:
         if field in data:
@@ -510,6 +540,16 @@ def update_device(device_id):
             elif field == 'alert_on_down':
                 # null = inherit the type default (constants.ALERT_ON_DOWN_BY_TYPE); critical devices always alert
                 value = None if data[field] in (None, '', 'inherit') else InputValidator.validate_boolean(data[field])
+            elif field == 'critical_override':
+                value = data[field]
+                if value is not None and not isinstance(value, bool):
+                    raise ValidationError('Critical override must be a boolean or null', field=field)
+            elif field == 'may_sleep':
+                value = data[field]
+                if not isinstance(value, bool):
+                    raise ValidationError('May sleep must be a boolean', field=field)
+            elif field == 'maintenance_until':
+                value = _maintenance_deadline(data[field])
             elif field == 'hostname':
                 value = InputValidator.validate_hostname(data[field]) if data[field] else None
             else:
