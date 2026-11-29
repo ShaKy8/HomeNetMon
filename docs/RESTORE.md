@@ -10,13 +10,12 @@ Each invocation of `scripts/backup_database.py` (or the cron job set up by
 `setup_backup_cron.sh`) produces a file named like:
 
 ```
-backups/homeNetMon_full_20260527_120000.db
-backups/homeNetMon_full_20260527_120000.db.gz    # if --compress was used
+backups/homeNetMon_full_20260527_120000_123456.db
+backups/homeNetMon_full_20260527_120000_123456.db.gz    # if --compress was used
 ```
 
 These are full SQLite database files (or gzipped copies) created via
-SQLite's online backup API (`Connection.backup()`), so they are consistent snapshots that include everything in the write-ahead log at that moment.
-backup — no schema export, no SQL dump.
+SQLite's online backup API (`Connection.backup()`), so they are consistent snapshots that include everything in the write-ahead log at that moment. Older SQLite snapshots have a timestamp without the final six digits and use the same restore procedure.
 
 ## Where the live DB lives
 
@@ -66,14 +65,14 @@ will confuse SQLite and produce a "database disk image is malformed" error.
 **3. Copy the backup into place.** If the backup is plain `.db`:
 
 ```bash
-cp <install dir>/backups/homeNetMon_full_20260527_120000.db \
+cp <install dir>/backups/homeNetMon_full_20260527_120000_123456.db \
    <install dir>/production_data/homeNetMon.db
 ```
 
 If the backup is gzipped:
 
 ```bash
-gunzip -c <install dir>/backups/homeNetMon_full_20260527_120000.db.gz \
+gunzip -c <install dir>/backups/homeNetMon_full_20260527_120000_123456.db.gz \
        > <install dir>/production_data/homeNetMon.db
 ```
 

@@ -3,16 +3,17 @@
 HomeNetMon Database Backup Script
 
 This script provides automated database backup capabilities for both SQLite and PostgreSQL.
-Supports multiple backup strategies, compression, encryption, and cloud storage integration.
+Supports full backups, compression, encryption, and cloud storage integration.
 
 Usage:
     python backup_database.py --type full --storage local --compress
-    python backup_database.py --type incremental --storage s3 --encrypt
+    python backup_database.py --type full --storage s3 --encrypt
 """
 
 import os
 import sys
 import argparse
+import fcntl
 import logging
 import gzip
 import shutil
@@ -93,7 +94,7 @@ class BackupManager:
 
     def create_full_backup(self) -> Dict:
         """Create a full database backup."""
-        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S_%f')
 
         if self.db_type == 'sqlite':
             return self._backup_sqlite_full(timestamp)
@@ -187,70 +188,6 @@ class BackupManager:
             self.logger.error(f"PostgreSQL backup failed: {e}")
             raise
 
-    def create_incremental_backup(self) -> Dict:
-        """Create incremental backup (PostgreSQL only)."""
-        if self.db_type == 'sqlite':
-            self.logger.warning("Incremental backups not supported for SQLite, creating full backup")
-            return self.create_full_backup()
-
-        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
-        return self._backup_postgresql_incremental(timestamp)
-
-    def _backup_postgresql_incremental(self, timestamp: str) -> Dict:
-        """Create PostgreSQL incremental backup using WAL archiving."""
-        # This is a simplified implementation
-        # In production, you'd use proper WAL-E or pgBackRest
-
-        backup_filename = f"homeNetMon_incremental_{timestamp}.sql"
-        backup_path = self.backup_dir / backup_filename
-
-        try:
-            # For now, create a data-only dump since last backup
-            env = os.environ.copy()
-            env['PGPASSWORD'] = self.pg_config['password']
-
-            # Get last backup timestamp
-            last_backup_time = self._get_last_backup_timestamp()
-
-            cmd = [
-                'pg_dump',
-                '-h', self.pg_config['host'],
-                '-p', str(self.pg_config['port']),
-                '-U', self.pg_config['username'],
-                '-d', self.pg_config['database'],
-                '--no-password',
-                '--data-only',
-                '--format=custom',
-                '--compress=9',
-                '--file', str(backup_path)
-            ]
-
-            # Add WHERE clause for incremental data if possible
-            # This is simplified - real incremental backups need WAL
-
-            result = subprocess.run(cmd, env=env, capture_output=True, text=True)
-
-            if result.returncode != 0:
-                raise Exception(f"Incremental backup failed: {result.stderr}")
-
-            backup_info = {
-                'type': 'incremental',
-                'database': 'postgresql',
-                'timestamp': timestamp,
-                'filename': backup_filename,
-                'path': str(backup_path),
-                'size': backup_path.stat().st_size,
-                'checksum': self._calculate_checksum(backup_path),
-                'base_timestamp': last_backup_time
-            }
-
-            self.logger.info(f"PostgreSQL incremental backup created: {backup_path}")
-            return backup_info
-
-        except Exception as e:
-            self.logger.error(f"Incremental backup failed: {e}")
-            raise
-
     def compress_backup(self, backup_info: Dict) -> Dict:
         """Compress backup file using gzip."""
         if not self.config.get('compress', False):
@@ -283,16 +220,18 @@ class BackupManager:
             self.logger.error(f"Compression failed: {e}")
             raise
 
+    def _gpg_recipient(self) -> str:
+        recipient = self.config.get('gpg_key')
+        if not isinstance(recipient, str) or not recipient.strip():
+            raise ValueError('Encryption requires a GPG recipient (BACKUP_GPG_KEY or gpg_key in the backup config)')
+        return recipient
+
     def encrypt_backup(self, backup_info: Dict) -> Dict:
         """Encrypt backup file using GPG."""
         if not self.config.get('encrypt', False):
             return backup_info
 
-        gpg_key = self.config.get('gpg_key')
-        if not gpg_key:
-            self.logger.warning("Encryption requested but no GPG key specified")
-            return backup_info
-
+        gpg_key = self._gpg_recipient()
         try:
             original_path = Path(backup_info['path'])
             encrypted_path = original_path.with_suffix(original_path.suffix + '.gpg')
@@ -420,20 +359,6 @@ class BackupManager:
                 sha256_hash.update(chunk)
         return sha256_hash.hexdigest()
 
-    def _get_last_backup_timestamp(self) -> Optional[str]:
-        """Get timestamp of last backup."""
-        backup_files = list(self.backup_dir.glob('homeNetMon_*'))
-        if not backup_files:
-            return None
-
-        # Sort by modification time and get the latest
-        latest_backup = max(backup_files, key=lambda f: f.stat().st_mtime)
-
-        # Extract timestamp from filename
-        import re
-        match = re.search(r'_(\d{8}_\d{6})\.', latest_backup.name)
-        return match.group(1) if match else None
-
     def save_backup_metadata(self, backup_info: Dict):
         """Save backup metadata to JSON file."""
         metadata_file = self.backup_dir / 'backup_metadata.json'
@@ -461,27 +386,25 @@ class BackupManager:
 
     def create_backup(self, backup_type: str = 'full') -> Dict:
         """Create backup with all configured options."""
-        self.logger.info(f"Starting {backup_type} backup...")
-
         try:
-            # Create backup
-            if backup_type == 'full':
-                backup_info = self.create_full_backup()
-            elif backup_type == 'incremental':
-                backup_info = self.create_incremental_backup()
-            else:
+            if backup_type == 'incremental':
+                self.logger.warning('The incremental option is a legacy alias for a full backup')
+            elif backup_type != 'full':
                 raise ValueError(f"Unknown backup type: {backup_type}")
 
-            # Apply post-processing
-            backup_info = self.compress_backup(backup_info)
-            backup_info = self.encrypt_backup(backup_info)
-            backup_info = self.upload_to_cloud(backup_info)
+            if self.config.get('encrypt', False):
+                self._gpg_recipient()
 
-            # Save metadata
-            self.save_backup_metadata(backup_info)
-
-            # Cleanup old backups
-            self.cleanup_old_backups()
+            # Older installations can have two jobs due in the same minute.
+            with (self.backup_dir / '.backup.lock').open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                self.logger.info('Starting full backup...')
+                backup_info = self.create_full_backup()
+                backup_info = self.compress_backup(backup_info)
+                backup_info = self.encrypt_backup(backup_info)
+                backup_info = self.upload_to_cloud(backup_info)
+                self.save_backup_metadata(backup_info)
+                self.cleanup_old_backups()
 
             self.logger.info(f"Backup completed successfully: {backup_info['filename']}")
             return backup_info
@@ -547,7 +470,7 @@ def main():
     """Main backup function."""
     parser = argparse.ArgumentParser(description='HomeNetMon Database Backup Tool')
     parser.add_argument('--type', choices=['full', 'incremental'], default='full',
-                       help='Type of backup to create')
+                       help='Full backup (incremental is a legacy alias)')
     parser.add_argument('--config', help='Path to backup configuration file')
     parser.add_argument('--compress', action='store_true',
                        help='Compress backup files')

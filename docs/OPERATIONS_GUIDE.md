@@ -84,8 +84,10 @@ lines from IoT devices speaking SIP/RTSP at port 5000.
 
 ```bash
 venv/bin/python scripts/backup_database.py                     # WAL-safe online backup into backups/
-./setup_backup_cron.sh                                         # nightly cron entry
+./setup_backup_cron.sh                                         # choose a schedule for full backups
 ```
+
+Existing cron entries with `--type incremental` now create full backups at their original cadence.
 
 Restore procedure: [RESTORE.md](RESTORE.md). Back up before every upgrade and every maintenance window.
 

@@ -55,14 +55,19 @@ mkdir -p "$SCRIPT_DIR/logs"
 # Function to add cron job
 add_cron_job() {
     local schedule="$1"
-    local job_type="$2"
-    local job_description="$3"
+    local job_description="$2"
 
-    local cron_command="$PYTHON_PATH $BACKUP_SCRIPT --type $job_type --config $BACKUP_CONFIG --compress"
+    local cron_command="$PYTHON_PATH $BACKUP_SCRIPT --type full --config $BACKUP_CONFIG --compress"
     local cron_job="$schedule cd $SCRIPT_DIR && $cron_command >> $SCRIPT_DIR/logs/backup_cron.log 2>&1"
 
-    # Check if cron job already exists
-    if crontab -l 2>/dev/null | grep -F "$BACKUP_SCRIPT" | grep -q "$job_type"; then
+    # The legacy incremental command runs a full backup at the same cadence.
+    if crontab -l 2>/dev/null | awk -v schedule="$schedule" -v script="$BACKUP_SCRIPT" '
+        BEGIN { gsub(/[[:space:]]+/, " ", schedule) }
+        NF { $1 = $1 }
+        index($0, schedule " ") == 1 &&
+            (index($0 " ", " " script " ") || index($0 " ", " \"" script "\" ")) { found = 1 }
+        END { exit !found }
+    '; then
         echo -e "${YELLOW}⚠️  Cron job for $job_description already exists${NC}"
         return
     fi
@@ -79,8 +84,8 @@ echo ""
 echo "Choose backup schedule options:"
 echo ""
 echo "1. Conservative (Daily full backups)"
-echo "2. Balanced (Daily full + hourly incremental)"
-echo "3. Aggressive (Full every 6 hours + hourly incremental)"
+echo "2. Balanced (Full backup every 6 hours)"
+echo "3. Aggressive (Hourly full backups)"
 echo "4. Custom setup"
 echo "5. Remove existing backup cron jobs"
 
@@ -89,42 +94,29 @@ read -p "Enter your choice (1-5): " choice
 case $choice in
     1)
         echo -e "${GREEN}Setting up conservative backup schedule...${NC}"
-        add_cron_job "0 2 * * *" "full" "Daily full backup at 2 AM"
+        add_cron_job "0 2 * * *" "Daily full backup at 2 AM"
         ;;
     2)
         echo -e "${GREEN}Setting up balanced backup schedule...${NC}"
-        add_cron_job "0 2 * * *" "full" "Daily full backup at 2 AM"
-        add_cron_job "0 * * * *" "incremental" "Hourly incremental backup"
+        add_cron_job "0 */6 * * *" "Full backup every 6 hours"
         ;;
     3)
         echo -e "${GREEN}Setting up aggressive backup schedule...${NC}"
-        add_cron_job "0 */6 * * *" "full" "Full backup every 6 hours"
-        add_cron_job "0 * * * *" "incremental" "Hourly incremental backup"
+        add_cron_job "0 * * * *" "Hourly full backup"
         ;;
     4)
         echo -e "${YELLOW}Custom setup:${NC}"
         echo ""
         echo "Full backup schedule examples:"
         echo "  Daily at 2 AM: 0 2 * * *"
+        echo "  Every 30 minutes: */30 * * * *"
         echo "  Every 12 hours: 0 */12 * * *"
         echo "  Weekly on Sunday at 3 AM: 0 3 * * 0"
         echo ""
         read -p "Enter cron schedule for full backups (or press Enter to skip): " full_schedule
 
-        if [ ! -z "$full_schedule" ]; then
-            add_cron_job "$full_schedule" "full" "Custom full backup"
-        fi
-
-        echo ""
-        echo "Incremental backup schedule examples:"
-        echo "  Every hour: 0 * * * *"
-        echo "  Every 2 hours: 0 */2 * * *"
-        echo "  Every 30 minutes: */30 * * * *"
-        echo ""
-        read -p "Enter cron schedule for incremental backups (or press Enter to skip): " inc_schedule
-
-        if [ ! -z "$inc_schedule" ]; then
-            add_cron_job "$inc_schedule" "incremental" "Custom incremental backup"
+        if [ -n "$full_schedule" ]; then
+            add_cron_job "$full_schedule" "Custom full backup"
         fi
         ;;
     5)
