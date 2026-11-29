@@ -14,7 +14,7 @@ from sqlalchemy.orm import joinedload
 
 from api.config import _set
 from api.rate_limited_endpoints import create_endpoint_limiter
-from core.error_handler import DatabaseError, ValidationError, handle_errors
+from core.error_handler import DatabaseError, ResourceNotFoundError, ValidationError, handle_errors
 from core.host_policy import lan_service_url_problem
 from models import Alert, Configuration, Device, InterfaceBandwidth, MonitoringData, db
 from monitoring.monitor import DeviceMonitor
@@ -1112,29 +1112,47 @@ def update_service_checks():
 
 def _incident_window():
     hours = max(1, min(request.args.get('hours', default=24, type=int) or 24, 720))
-    now = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    incident = None
+    since, last = now - timedelta(days=30), now
+    if 'incident' in request.args:
+        alert_id = request.args.get('incident', type=int)
+        if alert_id is None or not (0 < alert_id < 2**63):
+            raise ValidationError('incident must be a positive alert ID.', field='incident')
+        alert = db.session.get(Alert, alert_id)
+        if alert is None or alert.alert_type not in ('gateway_down', 'wan_down') or alert.created_at is None:
+            raise ResourceNotFoundError('Connection incident', alert_id)
+        started = alert.created_at
+        ended = alert.resolved_at if alert.resolved else None
+        context = timedelta(minutes=15)
+        since = started - context
+        last = min(now, since + timedelta(days=30), (max(started, ended) + context) if ended else now)
+        incident = {'id': alert.id, 'type': alert.alert_type, 'started_at': started.isoformat() + 'Z',
+                    'ended_at': ended.isoformat() + 'Z' if ended else None,
+                    'status': 'resolved' if alert.resolved else 'ongoing'}
     raw = request.args.get('through')
-    through = now
+    through = last
     if raw is not None:
         try:
             if len(raw) > 64:
                 raise ValueError
-            through = datetime.fromisoformat(raw)
-            if through.tzinfo is None or not (now - timedelta(days=30) <= through <= now):
+            parsed = datetime.fromisoformat(raw)
+            if parsed.tzinfo is None:
                 raise ValueError
-            through = through.astimezone(timezone.utc)
+            through = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+            if not (since <= through <= last):
+                raise ValueError
         except (ValueError, OverflowError):
-            raise ValidationError('through must be a timestamp with a timezone in the past 30 days.',
+            raise ValidationError('through must be a timestamp with a timezone inside the evidence window.',
                                   field='through') from None
-    through = through.replace(tzinfo=None)
-    return through - timedelta(hours=hours), through
+    return (since if incident else through - timedelta(hours=hours)), through, incident
 
 
 @monitoring_bp.route('/incidents', methods=['GET'])
 @create_endpoint_limiter('relaxed')
 @handle_errors()
 def get_connection_incidents():
-    """Summarize recorded gateway, external, DNS and HTTP failures over up to 30 days."""
+    """Summarize recorded connection checks for a rolling period or a selected network alert (?incident=ID)."""
     return jsonify(connection_history(*_incident_window()))
 
 
@@ -1143,7 +1161,7 @@ def get_connection_incidents():
 @handle_errors()
 def export_connection_evidence():
     """Download individual probe samples with UTC times and without service URLs."""
-    since, through = _incident_window()
+    since, through, _ = _incident_window()
     return Response(connection_history_csv(since, through), mimetype='text/csv', headers={
         'Content-Disposition': f'attachment; filename="homenetmon-connection-{through.date()}.csv"',
         'Cache-Control': 'no-store',

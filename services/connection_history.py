@@ -5,12 +5,14 @@ import io
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from heapq import merge, nlargest
+from ipaddress import ip_address
 
 from models import ServiceCheckSample, ServiceCheckTarget, WanCheck
 from monitoring.service_checks import CHECK_INTERVAL
 
 TIMELINE_LIMIT = 100
-KINDS = ('gateway', 'external', 'dns', 'http')
+PROBE_LABELS = {'gateway': 'Gateway ping', 'external': 'Primary external ping', 'secondary': 'Second external ping',
+                'dns': 'DNS checks', 'http': 'LAN web checks'}
 
 
 @dataclass(frozen=True, slots=True)
@@ -24,17 +26,23 @@ class Observation:
     companion_up: bool | None = None
     transition: str | None = None
     confirmed: bool = False
+    second_up: bool | None = None
 
 
 def _wan_observations(since, through):
     query = WanCheck.query.filter(WanCheck.timestamp.between(since, through))
     for row in query.order_by(WanCheck.timestamp, WanCheck.id).yield_per(512):
+        gateway_up = row.gateway_up if row.gateway_ip else None
         if row.gateway_ip:
+            external_reply = row.internet_up or row.secondary_up is True
             yield Observation(row.timestamp, 'gateway', row.gateway_ip, row.gateway_ip, row.gateway_up,
-                              row.gateway_rtt_ms, row.internet_up if row.target else None)
+                              row.gateway_rtt_ms, external_reply if row.target else None)
         if row.target:
             yield Observation(row.timestamp, 'external', row.target, row.target, row.internet_up,
-                              row.target_rtt_ms, row.gateway_up if row.gateway_ip else None)
+                              row.target_rtt_ms, gateway_up, second_up=row.secondary_up)
+        if row.secondary_target and row.secondary_up is not None:
+            yield Observation(row.timestamp, 'secondary', row.secondary_target, row.secondary_target, row.secondary_up,
+                              row.secondary_rtt_ms, gateway_up)
 
 
 def _service_observations(since, through):
@@ -57,7 +65,7 @@ def _iso(value):
 
 def _gap(kind):
     # Historical WAN rows lack their configured cadence. Keep a conservative three-minute gap.
-    return timedelta(seconds=180 if kind in ('gateway', 'external') else 3 * CHECK_INTERVAL)
+    return timedelta(seconds=3 * CHECK_INTERVAL if kind in ('dns', 'http') else 180)
 
 
 def _episodes(rows, counts):
@@ -94,19 +102,57 @@ def _episodes(rows, counts):
     yield from open_episodes.values()
 
 
-def connection_history(since, through):
-    counts = {kind: {'samples': 0, 'misses': 0, 'timed': 0, 'total_ms': 0.0, 'peak_ms': 0.0} for kind in KINDS}
+def _public_targets(names):
+    targets = []
+    for name in sorted(names):
+        try:
+            address = ip_address(name)
+        except ValueError:
+            continue
+        if address.is_global and not address.is_multicast:
+            targets.append(str(address))
+    return targets
+
+
+def connection_history(since, through, incident=None):
+    counts = {kind: {'samples': 0, 'misses': 0, 'timed': 0, 'total_ms': 0.0, 'peak_ms': 0.0} for kind in PROBE_LABELS}
+    targets = {'external': set(), 'secondary': set()}
+    corroboration = {'both_missed': 0, 'both_missed_gateway_replied': 0, 'secondary_replied': 0,
+                     'primary_misses_unchecked': 0}
+    previous_primary = None
+    primary_gaps = 0
     total = 0
+
+    def observations():
+        nonlocal previous_primary, primary_gaps
+        for row in _observations(since, through):
+            if row.kind in targets:
+                targets[row.kind].add(row.name)
+            if row.kind == 'external':
+                if previous_primary and row.at - previous_primary > _gap(row.kind):
+                    primary_gaps += 1
+                previous_primary = row.at
+                if not row.up:
+                    if row.second_up is False:
+                        corroboration['both_missed'] += 1
+                        corroboration['both_missed_gateway_replied'] += row.companion_up is True
+                    elif row.second_up is True:
+                        corroboration['secondary_replied'] += 1
+                    else:
+                        corroboration['primary_misses_unchecked'] += 1
+            yield row
 
     def timeline():
         nonlocal total
-        for episode in _episodes(_observations(since, through), counts):
+        for episode in _episodes(observations(), counts):
             total += 1
             yield episode
 
     episodes = nlargest(TIMELINE_LIMIT, timeline(), key=lambda episode: episode['last'])
-    return {
+    report = {
         'since': _iso(since), 'through': _iso(through), 'incident_count': total,
+        'incident': incident, 'primary_gaps': primary_gaps, 'corroboration': corroboration,
+        'targets': {kind: _public_targets(names) for kind, names in targets.items()},
         'probes': {kind: {
             'samples': m['samples'], 'misses': m['misses'],
             'loss_pct': round(100 * m['misses'] / m['samples'], 2) if m['samples'] else None,
@@ -116,6 +162,36 @@ def connection_history(since, through):
         'incidents': [{key: _iso(value) if key in ('first', 'last', 'next_reply') else value
                        for key, value in episode.items()} for episode in episodes],
     }
+    report['support_summary'] = _support_summary(report)
+    return report
+
+
+def _support_summary(report):
+    lines = ['HomeNetMon connection evidence (UTC)']
+    incident = report['incident']
+    if incident:
+        signal = 'Gateway' if incident['type'] == 'gateway_down' else 'External connection'
+        lines.append(f"{signal} alert #{incident['id']} opened {incident['started_at']}")
+        lines.append(f"Alert resolved {incident['ended_at']}" if incident['ended_at'] else 'No resolution time recorded')
+    lines.append(f"Window {report['since']} to {report['through']}")
+    for kind, label in PROBE_LABELS.items():
+        stats = report['probes'][kind]
+        if not stats['samples']:
+            lines.append(f'{label}: no recorded samples')
+            continue
+        targets = ', '.join(report['targets'].get(kind, ()))
+        if targets:
+            label += f' ({targets})'
+        timing = (f"; {stats['avg_response_ms']} ms average, {stats['peak_response_ms']} ms slowest successful response"
+                  if stats['avg_response_ms'] is not None else '')
+        lines.append(f"{label}: {stats['misses']} of {stats['samples']} missed{timing}")
+    checks = report['corroboration']
+    lines.append(f"Checks with both external targets missed — {checks['both_missed']} "
+                 f"({checks['both_missed_gateway_replied']} with a gateway reply). "
+                 f"The second target replied after {checks['secondary_replied']} primary misses. "
+                 f"No second result was recorded for {checks['primary_misses_unchecked']} primary misses.")
+    lines.append(f"Primary sample gaps longer than three minutes: {report['primary_gaps']}.")
+    return '\n'.join(lines)
 
 
 def connection_history_csv(since, through):

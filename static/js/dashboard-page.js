@@ -105,8 +105,11 @@ function initializeSocket() {
     }
     socket.on('wan_status', data => applyWan({
         status: data.status, last_check: data.last_check, check_interval: wanState?.check_interval,
-        gateway: {ip: data.gateway_ip, up: data.gateway_up},
-        internet: {target: data.target, up: data.internet_up},
+        gateway: {ip: data.gateway_ip, up: data.gateway_up, rtt_ms: data.gateway_rtt_ms},
+        internet: {target: data.target, up: data.internet_up, primary_up: data.primary_up, rtt_ms: data.target_rtt_ms,
+            secondary: data.secondary_target ? {target: data.secondary_target, up: data.secondary_up, rtt_ms: data.secondary_rtt_ms} : null},
+        active_alert_id: data.active_alert_id,
+        active_alert_type: data.active_alert_type,
         service_checks: data.service_checks ?? wanState?.service_checks,
     }));
     socket.on('alert_update', debounce(() => {
@@ -481,22 +484,45 @@ function renderOverviewChanges() {
     }
 }
 
-function renderConnectivity(activeType, checkedAt) {
+function renderConnectivity(activeType, checkedAt, secondaryReply) {
     const panel = document.getElementById('overview-connectivity');
-    panel.hidden = !activeType;
-    if (!activeType) return;
+    const {gateway, internet, active_alert_id: activeAlertId, active_alert_type: activeAlertType} = wanState || {};
+    panel.hidden = !checkedAt || !(activeType || secondaryReply === true || gateway?.up == null);
+    if (panel.hidden) return;
     const signal = up => up === true ? 'reachable' : up === false ? 'unreachable' : 'unknown';
     const age = formatLastSeen(checkedAt);
+    const external = secondaryReply === false ? 'No external replies' : `Internet ${signal(internet?.up)}`;
     document.getElementById('overview-connectivity-check').textContent =
-        `Gateway ${signal(wanState.gateway?.up)} · Internet ${signal(wanState.internet?.up)} · Checked ${age === 'Just now' ? 'just now' : age}`;
+        `Gateway ${signal(gateway?.up)} · ${external} · Checked ${age === 'Just now' ? 'just now' : age}`;
+    const pair = document.getElementById('overview-connectivity-pair');
+    pair.hidden = internet?.primary_up !== false;
+    if (!pair.hidden) {
+        const secondary = typeof secondaryReply === 'boolean'
+            ? `Secondary ${internet.secondary.target} ${secondaryReply ? 'replied' : 'missed'}` : 'No secondary result';
+        pair.textContent = `Primary ${internet.target} missed · ${secondary}`;
+    }
+    const serviceChecks = wanState.service_checks;
+    const dns = (serviceChecks?.monitors || []).reduce((mostRecent, monitor) =>
+        monitor.kind === 'dns' && monitor.latest?.checked_at &&
+        (!mostRecent || Date.parse(monitor.latest.checked_at) > Date.parse(mostRecent.latest.checked_at)) ? monitor : mostRecent, null);
+    const result = dns?.latest || serviceChecks?.checks?.dns;
+    const dnsTime = localDateTime(result?.checked_at);
+    document.getElementById('overview-connectivity-dns').textContent = dnsTime
+        ? `Latest DNS · ${dns?.name || 'DNS lookup'} · ${result.up ? 'Resolved' : 'Failed'} · Checked ${dnsTime}`
+        : 'No DNS result available.';
     const recorded = overviewSnapshot?.connectivity;
-    const matching = recorded && (recorded.alert_type === activeType ||
-        recorded.alert_type === 'wan_down' && wanState.internet?.up === false);
+    const matching = activeType && recorded && (activeAlertId ? recorded.alert_id === activeAlertId :
+        recorded.alert_type === activeType || recorded.alert_type === 'wan_down' && internet?.up === false);
+    const active = matching ? recorded : activeType && activeAlertId
+        ? {alert_id: activeAlertId, alert_type: activeAlertType || activeType} : null;
     const alert = document.getElementById('overview-connectivity-alert');
-    alert.hidden = !matching;
-    if (matching) {
-        alert.href = overviewAlertLink(recorded, 'all');
-        alert.textContent = `${recorded.alert_type === 'gateway_down' ? 'Gateway' : 'Internet'} alert · Recorded at ${localDateTime(recorded.started_at)}`;
+    const history = document.getElementById('overview-connectivity-history');
+    alert.hidden = history.hidden = !active;
+    if (active) {
+        alert.href = overviewAlertLink(active, 'all');
+        const started = localDateTime(active.started_at);
+        alert.textContent = `${active.alert_type === 'gateway_down' ? 'Gateway' : 'Internet'} alert${started ? ` · Recorded at ${started}` : ''}`;
+        history.href = `/analytics?${new URLSearchParams({incident: active.alert_id})}#incidents`;
     }
     const heading = document.getElementById('overview-connectivity-related-title');
     const list = document.getElementById('overview-connectivity-related');
@@ -611,11 +637,14 @@ function renderOverview() {
     const stale = checked && Date.now() - Date.parse(wanState.last_check) > 3000 * (wanState.check_interval || 60);
     const currentType = !checked || stale ? null : wanState.gateway?.up === false ? 'gateway_down' :
         wanState.internet?.up === false ? 'wan_down' : null;
+    const secondaryReply = wanState?.internet?.primary_up === false ? wanState.internet.secondary?.up : undefined;
     for (const [label, id, up] of [
         ['Internet', 'hero-internet', wanState?.internet?.up],
         ['Gateway', 'overview-gateway', wanState?.gateway?.up],
     ]) {
-        const value = stale ? 'Check is stale' : checked ? up === true ? 'Reachable' : up === false ? 'Unreachable' : 'Status unknown' :
+        const paired = label === 'Internet' && typeof secondaryReply === 'boolean';
+        const value = stale ? 'Check is stale' : checked ? paired ? (secondaryReply ? 'Secondary replied' : 'Both targets missed') :
+            up === true ? 'Reachable' : up === false ? 'Unreachable' : 'Status unknown' :
             wanState === undefined ? 'Checking…' : wanState === null ? 'Status unavailable' : 'No checks yet';
         setSignal(id, value, stale || (checked && up === false) ? 'attention' : checked && up === true ? 'good' : '',
             `overview-${label.toLowerCase()}-time`, wanTime);
@@ -638,15 +667,18 @@ function renderOverview() {
         'overview-monitor-time', monitorTime ? `Checked at ${monitorTime}` : '');
 
     const groups = overviewSnapshot?.issues.slice(0, 5) || [];
+    const activeAlertId = wanState?.active_alert_id;
     const critical = latestSummary?.critical_attention?.slice(0, 3) || [];
     const issues = [];
     if (stale) {
         issues.push({label: 'Internet checks are stale', detail: 'No recent result from the internet monitor.', href: '/about'});
-    } else if (currentType && !groups.some(group => group.alert_type === currentType)) {
+    } else if (currentType && !groups.some(group => group.alert_type === currentType || group.alert_id === activeAlertId)) {
         const gateway = currentType === 'gateway_down';
         issues.push({label: gateway ? 'Gateway is unreachable' : 'Internet check failed',
             detail: gateway ? 'The last local gateway check failed.' : wanState.gateway?.up === true ?
-                'The local gateway still responds.' : 'The external check did not respond.', href: `/alerts?alert_type=${currentType}`});
+                'The local gateway still responds.' : 'The external check did not respond.',
+            href: activeAlertId ? overviewAlertLink({alert_id: activeAlertId, alert_type: wanState.active_alert_type || currentType}, 'all') :
+                `/alerts?alert_type=${currentType}`});
     }
     if (monitorStatus && !monitorStatus.healthy) {
         issues.push({label: 'Some background checks are stale', detail: 'Review service health for the affected checks.', href: '/about'});
@@ -717,7 +749,7 @@ function renderOverview() {
     const more = document.getElementById('overview-issues-more');
     more.hidden = !(overviewSnapshot?.issue_count > groups.length);
     if (!more.hidden) more.textContent = `Showing ${groups.length} of ${overviewSnapshot.issue_count} alert groups.`;
-    renderConnectivity(currentType, wanState?.last_check);
+    renderConnectivity(currentType, !stale && wanState?.last_check, secondaryReply);
     const headline = document.getElementById('overview-summary-line');
     const empty = document.getElementById('overview-issues-empty');
     empty.hidden = issues.length > 0;

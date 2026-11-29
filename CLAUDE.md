@@ -6,7 +6,7 @@ Where this file and the code disagree, the code is right: follow the code and co
 
 ## 1. What this project is
 
-HomeNetMon is a Flask + SQLAlchemy + Socket.IO web app that monitors the devices on one home or small-office subnet (a single `/24`). It discovers devices (kernel ARP table plus an nmap ping sweep), pings them on an interval, checks the internet link, port-scans on a schedule, raises alerts, sends notifications (ntfy push, email, webhook, Discord) and serves a server-rendered Bootstrap dashboard with live WebSocket updates. It is not meant for corporate networks. Current version: 2.15.0.
+HomeNetMon is a Flask + SQLAlchemy + Socket.IO web app that monitors the devices on one home or small-office subnet (a single `/24`). It discovers devices (kernel ARP table plus an nmap ping sweep), pings them on an interval, checks the internet link, port-scans on a schedule, raises alerts, sends notifications (ntfy push, email, webhook, Discord) and serves a server-rendered Bootstrap dashboard with live WebSocket updates. It is not meant for corporate networks. Current version: 2.16.0.
 
 Three properties shape every decision:
 
@@ -218,7 +218,8 @@ Models, all in `models.py`: `Device`, `DeviceIpHistory`, `DiscoveryRun`, `Monito
 - Tables are created by `db.create_all()` at start-up. There is no migration framework.
 - Discovery keeps active progress in the worker and saves terminal snapshots in `DiscoveryRun` after inventory writes. Timing uses a monotonic clock. The status API can restore the latest recorded outcome when a worker has just started.
 - Service probes save UTC results and elapsed time under the target configuration used for the check. Two consecutive failures confirm an outage. The first later success records recovery. Retention preserves the latest state of active targets.
-- The incident view and CSV read persisted WAN and service samples. Misses are grouped by probe and target. Sampling gaps longer than three minutes for pings or six minutes for services split spans.
+- The WAN check saves the primary result and probes a second external destination only after a primary miss. Older rows have no second observation. A second reply preserves external reachability and leaves the primary miss visible.
+- The incident view and CSV read persisted WAN and service samples. Misses are grouped by probe and target. Sampling gaps longer than three minutes for pings or six minutes for services split spans. Linking a WAN or gateway alert opens its evidence window with up to 15 minutes of context on each side.
 - Timestamps are naive UTC (`datetime.utcnow()`); serializers append `Z`. The local clock is used on purpose where a person thinks in local time (quiet hours, daily suppression windows).
 - `Device.ip_address` is unique and nullable (cleared when another MAC takes the address). `Device.status` is derived from `last_seen` and `constants.DEVICE_DOWN_AFTER_SECONDS`.
 - `Device.to_dict()` (one device) and `Device.to_dict_fast()` (lists, fed by `batch_get_device_data()`) must keep the same core keys; a test checks it.
@@ -238,6 +239,7 @@ Models, all in `models.py`: `Device`, `DeviceIpHistory`, `DiscoveryRun`, `Monito
 - `Device.alerts_on_down` is the explicit `alert_on_down` column, else `is_critical`, else `constants.ALERT_ON_DOWN_BY_TYPE` (phones, Apple devices and unknown devices are silent).
 - Auto-resolution: `AlertManager.resolve_alerts()` closes `device_down` (creating exactly one `device_recovery`), `high_latency`, `performance`, `new_device` after a day, and anything open longer than `alert_max_open_days`. The WAN monitor and the security scanner close their own alert types.
 - Whether an alert is pushed is decided by `monitoring/notification_policy.py` (the `notify_*` settings and quiet hours; critical always passes) inside `send_alert_notifications`, which records the outcome in `Alert.notification_status`. The channels are switched by the settings `push_notifications_enabled`, `alert_email_enabled`, `alert_webhook_enabled` and `alert_discord_enabled`.
+- Corroborating DNS timeouts or an offline report for the gateway itself can carry `notification_status='grouped'` when current probe evidence supports a network alert that already reached a channel. The underlying alert, sample, and evidence link stay available.
 - Presence: a device counts as seen when it answers a ping, or when its ARP entry is REACHABLE within 12 s of a failed ping (`monitoring/neighbors.py`). A STALE ARP entry is not presence.
 
 ### Live updates

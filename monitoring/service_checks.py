@@ -24,6 +24,7 @@ HTTP_KEY = 'service_check_http_url'
 MONITORS_KEY = 'service_check_monitors'
 DEFAULT_DNS_NAME = 'example.com'
 DNS_NAME_ERROR = 'Enter a DNS hostname, such as example.com.'
+DNS_TIMEOUT_DETAIL = 'DNS query timed out'
 MAX_NAMED_MONITORS = 6
 MONITOR_NAME_LIMIT = 80
 DOWN_AFTER = 2
@@ -97,7 +98,7 @@ def check_dns(name):
     except dns.resolver.NoAnswer:
         return False, 'No IPv4 address returned'
     except dns.exception.Timeout:
-        return False, 'DNS query timed out'
+        return False, DNS_TIMEOUT_DETAIL
     except (dns.exception.DNSException, OSError):
         return False, 'DNS query failed'
 

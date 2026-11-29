@@ -73,6 +73,7 @@
             <option value="720">Last 30 days</option>
             <option value="2160">Last 90 days</option>
         </select>
+        <button class="trends-button" type="button" id="incident-reset" hidden>Show rolling history</button>
         <button class="trends-button" type="button" id="refresh-analytics">Reload data</button>
     </div>
 </div>
@@ -205,10 +206,20 @@
             <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
                 <div>
                     <h2>Connection evidence</h2>
+                    <p id="incident-selection" hidden></p>
                     <p id="incident-window" class="trends-muted"></p>
                 </div>
-                <a id="incident-export" class="trends-button d-inline-flex align-items-center text-decoration-none">Download probe CSV</a>
+                <div class="d-flex flex-wrap gap-2">
+                    <a id="incident-export" class="trends-button d-inline-flex align-items-center text-decoration-none">Download probe CSV</a>
+                    <button id="incident-copy" class="trends-button" type="button" disabled>Copy support summary</button>
+                </div>
             </div>
+            <p id="incident-copy-status" class="trends-muted small" role="status"></p>
+            <div id="incident-summary-fallback" class="mb-2" hidden>
+                <label for="incident-summary-text" class="form-label">Support summary</label>
+                <textarea id="incident-summary-text" class="form-control font-monospace" rows="8" readonly></textarea>
+            </div>
+            <p id="incident-corroboration" class="trends-muted" hidden></p>
             <div class="table-responsive"><table class="table table-sm">
                 <thead><tr><th scope="col">Probe</th><th scope="col">Checks</th><th scope="col">Missed</th><th scope="col">Miss rate</th><th scope="col">Average response</th><th scope="col">Slowest response</th></tr></thead>
                 <tbody id="incident-probes"></tbody>
@@ -233,6 +244,9 @@ document.addEventListener('DOMContentLoaded', function() {
     const tabs = [...document.querySelectorAll('#analytics-tabs [role="tab"]')];
     const range = document.getElementById('analytics-range');
     const status = document.getElementById('trends-status');
+    const returnToRolling = document.getElementById('incident-reset');
+    const summaryFallback = document.getElementById('incident-summary-fallback');
+    const copyButton = document.getElementById('incident-copy');
     let trendsChart, coverageChart, bandwidthChart;
     let currentData;
     let requestVersion = 0;
@@ -240,7 +254,9 @@ document.addEventListener('DOMContentLoaded', function() {
     const activeView = () => tabs.find(tab => tab.classList.contains('active')).id.replace('-tab', '');
     const number = (value, unit = '') => Number.isFinite(value) ? value.toLocaleString() + unit : '—';
     const text = (id, value) => { document.getElementById(id).textContent = value; };
-    const initialHours = new URLSearchParams(location.search).get('hours');
+    const initialParams = new URLSearchParams(location.search);
+    const initialHours = initialParams.get('hours');
+    let incidentId = initialParams.get('incident');
     if ([...range.options].some(option => option.value === initialHours)) range.value = initialHours;
 
     function chartColors() {
@@ -386,18 +402,38 @@ document.addEventListener('DOMContentLoaded', function() {
             ]), 3, 'No monitored devices.');
         },
         incidents(report) {
-            const labels = {gateway: 'Gateway ping', external: 'External ping', dns: 'DNS', http: 'Web service'};
+            const labels = {gateway: 'Gateway ping', external: 'Primary external ping', secondary: 'Secondary external ping',
+                dns: 'DNS', http: 'Web service'};
             const time = value => value ? new Date(value).toLocaleString(undefined, {
                 dateStyle: 'medium', timeStyle: 'medium',
             }) : '—';
-            const capped = Number(range.value) > 720 ? ' · Limited to 30 days' : '';
+            const incident = report.incident;
+            const selection = document.getElementById('incident-selection');
+            selection.hidden = !incident;
+            if (incident) selection.textContent = [
+                incident.type === 'gateway_down' ? 'Gateway alert' : 'Internet alert',
+                `Started ${time(incident.started_at)}`, incident.ended_at ? `Resolved ${time(incident.ended_at)}` :
+                    incident.status === 'resolved' ? 'Resolved' : 'Ongoing',
+            ].join(' · ');
+            const capped = !incident && Number(range.value) > 720 ? ' · Limited to 30 days' : '';
             text('incident-window', `${time(report.since)} – ${time(report.through)}${capped} · Local time · CSV uses UTC`);
             document.getElementById('incident-export').href = `/api/monitoring/incidents.csv?${new URLSearchParams({
-                hours: Math.min(Number(range.value), 720), through: report.through,
+                ...(incident ? {incident: incident.id} : {hours: Math.min(Number(range.value), 720)}), through: report.through,
             })}`;
+            copyButton.disabled = !report.support_summary;
+            const paired = report.corroboration;
+            const evidence = document.getElementById('incident-corroboration');
+            const pairedDetails = paired ? [
+                paired.secondary_replied && `Secondary replied after ${number(paired.secondary_replied)} primary ${paired.secondary_replied === 1 ? 'miss' : 'misses'}`,
+                paired.both_missed && `Both targets missed in ${number(paired.both_missed)} ${paired.both_missed === 1 ? 'check' : 'checks'} (gateway replied in ${number(paired.both_missed_gateway_replied)})`,
+                paired.primary_misses_unchecked && `No secondary result for ${number(paired.primary_misses_unchecked)} primary ${paired.primary_misses_unchecked === 1 ? 'miss' : 'misses'}`,
+            ].filter(Boolean) : [];
+            evidence.hidden = !pairedDetails.length;
+            evidence.textContent = pairedDetails.join(' · ');
             table('incident-probes', Object.keys(labels).map(kind => {
                 const row = report.probes[kind];
-                return row && [labels[kind], number(row.samples), number(row.misses), number(row.loss_pct, '%'),
+                const targets = report.targets?.[kind]?.join(', ');
+                return row && [targets ? `${labels[kind]} · ${targets}` : labels[kind], number(row.samples), number(row.misses), number(row.loss_pct, '%'),
                     number(row.avg_response_ms, ' ms'), number(row.peak_response_ms, ' ms')];
             }).filter(Boolean), 6);
             const shown = report.incidents.length;
@@ -405,7 +441,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 `${shown < report.incident_count ? `${shown} most recent of ` : ''}${report.incident_count} failure ${report.incident_count === 1 ? 'span' : 'spans'} · Gaps in samples split spans`);
             table('incident-rows', report.incidents.map(row => [
                 `${labels[row.kind]} · ${row.name}`, number(row.misses), time(row.first), time(row.last), time(row.next_reply),
-                row.companion_checks ? `${row.kind === 'external' ? 'Gateway' : 'External target'} replied in ${row.companion_replies} of ${row.companion_checks} paired checks` :
+                row.companion_checks ? `${row.kind === 'gateway' ? 'An external target' : 'Gateway'} replied in ${row.companion_replies} of ${row.companion_checks} paired checks` :
                     row.confirmed ? 'Confirmed service outage' : '—',
             ]), 6, 'No incidents');
         },
@@ -478,7 +514,8 @@ document.addEventListener('DOMContentLoaded', function() {
             get('analytics/network-trends', hours), get('analytics/usage-patterns', hours),
         ]),
         devices: hours => get('analytics/device-insights', hours),
-        incidents: hours => get('monitoring/incidents', Math.min(hours, 720)),
+        incidents: hours => incidentId ? apiRequest(`/api/monitoring/incidents?${new URLSearchParams({incident: incidentId})}`) :
+            get('monitoring/incidents', Math.min(hours, 720)),
         bandwidth: hours => {
             const windowHours = Math.min(hours, 168);
             return Promise.all([
@@ -493,9 +530,14 @@ document.addEventListener('DOMContentLoaded', function() {
     async function refresh(reload = false) {
         const view = activeView();
         const hours = Number(range.value);
-        const key = `${view}:${hours}`;
+        const pinned = view === 'incidents' && incidentId;
+        const key = `${view}:${pinned ? `incident-${incidentId}` : hours}`;
         const panel = document.getElementById(`${view}-panel`);
         const version = ++requestVersion;
+        range.hidden = document.querySelector('label[for="analytics-range"]').hidden = Boolean(pinned);
+        returnToRolling.hidden = !pinned;
+        summaryFallback.hidden = true;
+        text('incident-copy-status', '');
         currentData = null;
         for (const other of document.querySelectorAll('.tab-pane')) other.removeAttribute('aria-busy');
         panel.setAttribute('aria-busy', 'true');
@@ -509,8 +551,10 @@ document.addEventListener('DOMContentLoaded', function() {
             currentData = data;
             panel.style.visibility = '';
             status.textContent = '';
-        } catch {
-            if (version === requestVersion) status.textContent = 'Couldn’t load this view. Reload data to try again.';
+        } catch (error) {
+            if (version === requestVersion) status.textContent = pinned && [400, 404].includes(error.status)
+                ? 'This linked incident is unavailable. Show rolling history to view retained checks.'
+                : 'Couldn’t load this view. Reload data to try again.';
         } finally {
             if (version === requestVersion) panel.removeAttribute('aria-busy');
         }
@@ -519,12 +563,15 @@ document.addEventListener('DOMContentLoaded', function() {
     function saveView() {
         const url = new URL(location.href);
         url.searchParams.set('hours', range.value);
-        url.hash = activeView() === 'overview' ? '' : activeView();
+        if (!incidentId) url.searchParams.delete('incident');
+        const view = activeView();
+        url.hash = view === 'overview' && !incidentId ? '' : view;
         history.replaceState(null, '', url);
     }
 
     function showHashView() {
-        const target = tabs.find(tab => tab.id === `${location.hash.slice(1)}-tab`);
+        const hash = location.hash.slice(1);
+        const target = tabs.find(tab => tab.id === `${hash || (incidentId ? 'incidents' : '')}-tab`);
         if (target && !target.classList.contains('active')) {
             bootstrap.Tab.getOrCreateInstance(target).show();
         } else refresh();
@@ -535,6 +582,27 @@ document.addEventListener('DOMContentLoaded', function() {
         refresh();
     });
     document.getElementById('refresh-analytics').addEventListener('click', () => refresh(true));
+    returnToRolling.addEventListener('click', () => {
+        incidentId = null;
+        saveView();
+        refresh();
+    });
+    copyButton.addEventListener('click', async () => {
+        const summary = currentData?.support_summary;
+        if (!summary) return;
+        try {
+            await navigator.clipboard.writeText(summary);
+            summaryFallback.hidden = true;
+            text('incident-copy-status', 'Support summary copied.');
+        } catch {
+            const field = document.getElementById('incident-summary-text');
+            summaryFallback.hidden = false;
+            field.value = summary;
+            field.focus();
+            field.select();
+            text('incident-copy-status', 'Copy the selected support summary.');
+        }
+    });
     range.addEventListener('change', () => {
         saveView();
         refresh();

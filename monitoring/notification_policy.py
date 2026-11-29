@@ -20,9 +20,13 @@ is allowed by type. During quiet hours only ``critical`` alerts get through.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
-from models import Configuration
+from flask import current_app
+from sqlalchemy import or_
+
+from models import Alert, Configuration, ServiceCheckSample, ServiceCheckTarget, WanCheck
+from monitoring.service_checks import DNS_TIMEOUT_DETAIL
 
 DEFAULTS = {
     'notify_device_down': 'true',
@@ -35,6 +39,8 @@ DEFAULTS = {
 }
 TYPE_KEYS = ('notify_device_down', 'notify_device_recovery', 'notify_new_device', 'notify_security',
              'notify_scan_complete')
+_CONNECTIVITY_TYPES = ('wan_down', 'gateway_down')
+_GROUPABLE_TYPES = ('device_down', 'device_recovery', 'service_check_down', 'service_check_recovery')
 
 
 def _as_bool(value) -> bool:
@@ -50,6 +56,83 @@ def _as_hour(value) -> int | None:
     except ValueError:
         return None
     return hour if 0 <= hour <= 23 else None
+
+
+def connectivity_notification_group(alert) -> int | None:
+    """Return the delivered network incident that covers this notification, when observed."""
+    if alert.alert_type not in _GROUPABLE_TYPES or not alert.created_at:
+        return None
+    gateway_ip = alert.device.ip_address if alert.device else None
+    wan_monitor = getattr(current_app, 'wan_monitor', None)
+    if not gateway_ip or wan_monitor is None:
+        return None
+
+    at = alert.created_at
+    is_dns = alert.alert_type.startswith('service_')
+    recovering = alert.alert_type in ('device_recovery', 'service_check_recovery')
+    freshness = timedelta(seconds=min(180, 2 * wan_monitor.interval()))
+
+    def last_wan(time):
+        row = WanCheck.query.filter(WanCheck.timestamp.between(time - freshness, time)).order_by(
+            WanCheck.timestamp.desc(), WanCheck.id.desc()
+        ).first()
+        return row if row and row.gateway_ip == gateway_ip else None
+
+    latest = last_wan(at)
+    if latest is None:
+        return None
+    if is_dns:
+        event = ServiceCheckSample.query.join(ServiceCheckTarget).filter(
+            ServiceCheckTarget.monitor_id == alert.alert_subtype, ServiceCheckTarget.kind == 'dns',
+            ServiceCheckSample.timestamp == at,
+            ServiceCheckSample.transition == ('recovery' if recovering else 'outage'),
+        ).first()
+        if event is None or event.last_outage_at is None:
+            return None
+    parents = Alert.query.filter(
+        Alert.device_id == alert.device_id, Alert.alert_type.in_(_CONNECTIVITY_TYPES), Alert.notification_status == 'sent',
+    )
+    if recovering:
+        if not latest.gateway_up or not (latest.internet_up or latest.secondary_up):
+            return None
+        prior = Alert.query.filter_by(
+            device_id=alert.device_id, alert_type='service_check_down' if is_dns else 'device_down',
+            alert_subtype=alert.alert_subtype,
+        ).filter(Alert.created_at < at).order_by(Alert.created_at.desc(), Alert.id.desc()).first()
+        if prior is None or prior.notification_status != 'grouped' or (is_dns and prior.created_at < event.last_outage_at):
+            return None
+        parent = parents.filter(
+            Alert.created_at <= prior.created_at, Alert.resolved_at >= prior.created_at,
+            Alert.resolved_at.between(at - freshness, at), Alert.resolved.is_(True),
+        ).order_by(Alert.created_at.desc(), Alert.id.desc()).first()
+        if parent and Alert.query.filter_by(device_id=alert.device_id, alert_type='wan_recovery',
+                                           created_at=parent.resolved_at, notification_status='sent').first():
+            return parent.id
+        return None
+
+    if is_dns:
+        first = last_wan(event.last_outage_at)
+        if event.detail != DNS_TIMEOUT_DETAIL or first is None:
+            return None
+        failed = ServiceCheckSample.query.join(ServiceCheckTarget).filter(
+            ServiceCheckTarget.monitor_id == alert.alert_subtype, ServiceCheckTarget.kind == 'dns',
+            ServiceCheckTarget.revision == event.target.revision,
+            ServiceCheckSample.timestamp == event.last_outage_at, ServiceCheckSample.detail == DNS_TIMEOUT_DETAIL,
+        ).first()
+        if failed is None or any(row.internet_up or row.secondary_up is not False for row in (first, latest)):
+            return None
+        if WanCheck.query.filter(
+            WanCheck.timestamp.between(first.timestamp, latest.timestamp),
+            or_(WanCheck.internet_up.is_(True), WanCheck.secondary_up.is_(True), WanCheck.gateway_ip != gateway_ip),
+        ).first():
+            return None
+    elif latest.gateway_up:
+        return None
+
+    parent = parents.filter(Alert.created_at <= at, Alert.resolved.is_(False)).order_by(
+        Alert.created_at.desc(), Alert.id.desc()
+    ).first()
+    return parent.id if parent else None
 
 
 @dataclass

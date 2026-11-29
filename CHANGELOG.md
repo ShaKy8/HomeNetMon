@@ -4,6 +4,13 @@ All notable changes to HomeNetMon will be documented in this file.
 
 ## [Unreleased]
 
+## [2.16.0] - 2026-11-29
+
+### Added
+- Probe a second external destination after a primary miss. Keep both results in incident evidence.
+- Open an exact connection alert's timeline from Overview and copy a support summary in UTC.
+- Group corroborating alerts with a delivered network notification while retaining the individual records.
+
 ## [2.15.0] - 2026-11-29
 
 ### Added

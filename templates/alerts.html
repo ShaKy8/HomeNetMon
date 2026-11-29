@@ -972,6 +972,7 @@ class AlertsManager {
                 </div>
                 <div class="alert-content">
                     <div class="alert-message">${escapeHtml(alert.message || 'No additional details available.')}</div>
+                    ${this.alertId !== null && alert.notification_status === 'grouped' ? '<div class="alert-timestamp">Grouped with network alert</div>' : ''}
                 </div>
                 <div class="alert-timestamp">
                     <i class="bi bi-clock"></i> ${this.timeAgo(alert.created_at)}

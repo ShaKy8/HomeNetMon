@@ -1,11 +1,9 @@
 """Internet / gateway reachability monitor.
 
 Every ``wan_check_interval`` seconds (default 60) it pings the default gateway
-and one external target (``wan_check_target``, default 1.1.1.1), records a
-``WanCheck`` row, pushes ``wan_status`` to subscribed dashboards and, after
-``wan_down_after_checks`` consecutive failures, raises ``wan_down`` /
-``gateway_down`` alerts through AlertManager.create_alert(); recovery resolves
-them and raises an informational ``wan_recovery``.
+and the configured external target. A missed external reply is checked against
+a second target. Each cycle records a ``WanCheck`` row, pushes ``wan_status``,
+and uses sustained failures to open one connectivity alert until recovery.
 
 Alerts need a device row (Alert.device_id is NOT NULL), so they attach to the
 gateway's Device, created as a router if the scanner has not seen it yet.
@@ -13,6 +11,7 @@ gateway's Device, created as a router if the scanner has not seen it yet.
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 import re
 import subprocess
@@ -20,7 +19,6 @@ import threading
 import time
 from datetime import datetime, timedelta
 
-from config import Config
 from core.health import record_heartbeat
 from models import Alert, Configuration, Device, WanCheck, db
 from monitoring.ping import ping_host
@@ -34,6 +32,23 @@ DEFAULTS = {
     'wan_down_after_checks': 3,
     'wan_gateway_ip': '',
 }
+SECONDARY_TARGET = '9.9.9.9'
+ALTERNATE_SECONDARY_TARGET = '8.8.8.8'
+CONNECTIVITY_ALERTS = ('wan_down', 'gateway_down')
+
+
+def _literal_address(value):
+    try:
+        return ipaddress.ip_address(value)
+    except ValueError:
+        return None
+
+
+def _corroboration_target(primary):
+    comparable = getattr(primary, 'ipv4_mapped', None) or primary
+    if comparable == ipaddress.IPv4Address(SECONDARY_TARGET):
+        return ALTERNATE_SECONDARY_TARGET
+    return SECONDARY_TARGET
 
 
 def detect_default_gateway() -> str | None:
@@ -56,8 +71,10 @@ class WanMonitor:
         self.service_checks = ServiceChecks()
         self.state = {
             'gateway_ip': None, 'gateway_up': None, 'gateway_rtt_ms': None,
-            'target': None, 'internet_up': None, 'target_rtt_ms': None,
+            'target': None, 'internet_up': None, 'target_rtt_ms': None, 'primary_up': None,
+            'secondary_target': None, 'secondary_up': None, 'secondary_rtt_ms': None,
             'consecutive_failures': 0, 'gateway_failures': 0,
+            'active_alert_id': None, 'active_alert_type': None,
             'last_check': None, 'last_change': None, 'status': 'unknown',
         }
 
@@ -93,49 +110,80 @@ class WanMonitor:
 
     # ---- one check --------------------------------------------------------
     def check_once(self, notify=True) -> dict:
-        """Ping gateway and target once, persist, alert. Must run inside an app context."""
+        """Check reachability, corroborate an external miss, and update the incident."""
+        previous = self.state
+        if self._stop_event.is_set():
+            return dict(previous)
         gateway = self.gateway_ip()
+        if _literal_address(gateway) is None:
+            gateway = None
         target = (self.setting('wan_check_target') or DEFAULTS['wan_check_target']).strip()
+        primary = _literal_address(target)
         gateway_rtt = ping_host(gateway, 2.0) if gateway else None
-        target_rtt = ping_host(target, 3.0) if target else None
+        if self._stop_event.is_set():
+            return dict(previous)
+        target_rtt = ping_host(str(primary), 3.0) if primary else None
+        secondary_target, secondary_rtt = None, None
+        if primary and target_rtt is None and not self._stop_event.is_set():
+            secondary_target = _corroboration_target(primary)
+            secondary_rtt = ping_host(secondary_target, 2.0)
+        if self._stop_event.is_set():
+            return dict(previous)
+
+        gateway_up = gateway_rtt is not None if gateway else None
+        primary_up = target_rtt is not None if primary else None
+        secondary_up = secondary_rtt is not None if secondary_target else None
+        internet_up = secondary_up if secondary_target else primary_up
         now = datetime.utcnow()
-
-        row = WanCheck(timestamp=now, gateway_ip=gateway, gateway_rtt_ms=gateway_rtt,
-                       gateway_up=gateway_rtt is not None, target=target, target_rtt_ms=target_rtt,
-                       internet_up=target_rtt is not None)
-        db.session.add(row)
-
-        s = self.state
-        previous_status = s['status']
-        s.update(gateway_ip=gateway, gateway_up=gateway_rtt is not None, gateway_rtt_ms=gateway_rtt,
-                 target=target, internet_up=target_rtt is not None, target_rtt_ms=target_rtt,
-                 last_check=now.isoformat() + 'Z')
-        s['consecutive_failures'] = 0 if target_rtt is not None else s['consecutive_failures'] + 1
-        s['gateway_failures'] = 0 if gateway_rtt is not None else s['gateway_failures'] + 1
-        threshold = self.down_after()
-        if target_rtt is not None and gateway_rtt is not None:
-            s['status'] = 'up'
-        elif s['consecutive_failures'] >= threshold or s['gateway_failures'] >= threshold:
-            s['status'] = 'down'
-        elif previous_status == 'down':
-            s['status'] = 'down'
-        else:
-            s['status'] = 'degraded' if previous_status != 'unknown' else 'unknown'
-
-        try:
-            self._alerting(previous_status, notify)
-        except Exception as e:
-            logger.error(f"WAN alerting failed: {e}")
+        gateway_device = self._gateway_device(gateway) if gateway else None
+        db.session.add(WanCheck(timestamp=now, gateway_ip=gateway, gateway_rtt_ms=gateway_rtt,
+                                gateway_up=gateway_up is True, target=target if primary else None,
+                                target_rtt_ms=target_rtt, internet_up=primary_up is True,
+                                secondary_target=secondary_target, secondary_up=secondary_up,
+                                secondary_rtt_ms=secondary_rtt))
         db.session.commit()
 
-        if s['status'] != previous_status:
+        s = dict(previous)
+        s.update(gateway_ip=gateway, gateway_up=gateway_up, gateway_rtt_ms=gateway_rtt,
+                 target=target, target_rtt_ms=target_rtt, internet_up=internet_up, primary_up=primary_up,
+                 secondary_target=secondary_target, secondary_up=secondary_up, secondary_rtt_ms=secondary_rtt,
+                 last_check=now.isoformat() + 'Z')
+        prior_external_misses = previous['consecutive_failures'] if previous['target'] == target else 0
+        prior_gateway_misses = previous['gateway_failures'] if previous['gateway_ip'] == gateway else 0
+        s['consecutive_failures'] = prior_external_misses + 1 if internet_up is False else 0
+        s['gateway_failures'] = prior_gateway_misses + 1 if gateway_up is False else 0
+
+        active_alerts = self._open_alerts()
+        restored = (internet_up is True and (gateway_up is True or
+                    (gateway_up is None and all(alert.alert_type == 'wan_down' for alert in active_alerts))))
+        threshold = self.down_after()
+        sustained_failure = s['consecutive_failures'] >= threshold or s['gateway_failures'] >= threshold
+        if sustained_failure or (active_alerts and not restored):
+            s['status'] = 'down'
+        elif restored:
+            s['status'] = 'up'
+        elif internet_up is None and gateway_up is None:
+            s['status'] = 'unknown'
+        else:
+            s['status'] = 'degraded'
+
+        try:
+            active = self._alerting(s, gateway_device, active_alerts, restored, threshold, now, notify)
+        except Exception as e:
+            logger.error(f"WAN alerting failed: {e}")
+            db.session.rollback()
+            active = active_alerts[0] if active_alerts else None
+        s['active_alert_id'] = active.id if active else None
+        s['active_alert_type'] = active.alert_type if active else None
+        if s['status'] != previous['status']:
             s['last_change'] = now.isoformat() + 'Z'
-            self._push()
+        self.state = s
+        self._push()
         return dict(s)
 
     # ---- alerts -------------------------------------------------------------
-    def _gateway_device(self):
-        gateway = self.state.get('gateway_ip')
+    def _gateway_device(self, gateway=None):
+        gateway = gateway or self.state.get('gateway_ip')
         if not gateway:
             return None
         device = Device.query.filter_by(ip_address=gateway).first()
@@ -146,41 +194,54 @@ class WanMonitor:
             db.session.flush()
         return device
 
-    def _open_alert(self, device_id, alert_type):
-        return Alert.query.filter_by(device_id=device_id, alert_type=alert_type, resolved=False).first()
+    def _open_alerts(self):
+        return Alert.query.filter(Alert.alert_type.in_(CONNECTIVITY_ALERTS), Alert.resolved.is_(False)).order_by(
+            Alert.created_at, Alert.id
+        ).all()
 
-    def _alerting(self, previous_status, notify):
-        s = self.state
+    def _alerting(self, s, device, active, restored, threshold, now, notify):
         manager = getattr(self.app, 'alert_manager', None)
-        device = self._gateway_device()
-        if device is None or manager is None:
-            return
-        threshold = self.down_after()
-        if s['gateway_failures'] >= threshold and not self._open_alert(device.id, 'gateway_down'):
-            manager.create_alert(device.id, 'gateway_down', 'critical',
-                                 f"Gateway {s['gateway_ip']} has not answered {s['gateway_failures']} checks in a row",
-                                 subtype='gateway', notify=notify)
-        elif s['consecutive_failures'] >= threshold and s['gateway_failures'] < threshold \
-                and not self._open_alert(device.id, 'wan_down'):
-            manager.create_alert(device.id, 'wan_down', 'critical',
-                                 f"Internet unreachable: {s['target']} has not answered {s['consecutive_failures']} checks in a row "
-                                 f"(gateway {s['gateway_ip']} is up)", subtype='internet', notify=notify)
-        if s['status'] == 'up' and previous_status == 'down':
-            resolved = []
-            for alert_type in ('wan_down', 'gateway_down'):
-                alert = self._open_alert(device.id, alert_type)
-                if alert:
-                    alert.resolved = True
-                    alert.resolved_at = datetime.utcnow()
-                    resolved.append(alert_type)
-                    try:
-                        self.app.emit_alert_update(alert, 'resolved')
-                    except Exception:
-                        pass
-            if resolved:
-                manager.create_alert(device.id, 'wan_recovery', 'info',
-                                     f"Internet connectivity restored (gateway {s['gateway_ip']}, target {s['target']})",
-                                     subtype='internet', notify=notify)
+        if active:
+            parent = active[0]
+            if manager is None or not restored:
+                return parent
+            # Record recovery before closing the incident so a restart between writes can retry the close.
+            recorded = Alert.query.filter_by(device_id=parent.device_id, alert_type='wan_recovery',
+                                             alert_subtype='internet', resolved=True).filter(
+                Alert.created_at.between(parent.created_at, now)
+            ).order_by(Alert.created_at, Alert.id).first()
+            if recorded is None:
+                responder = s['target'] if s['primary_up'] else s['secondary_target']
+                manager.create_alert(parent.device_id, 'wan_recovery', 'info',
+                                     f'Internet connectivity restored ({responder} replied)', subtype='internet',
+                                     notify=notify, resolved=True, created_at=now)
+            manager.resolve_alerts(wan_alert_ids={alert.id for alert in active},
+                                   wan_resolved_at=recorded.created_at if recorded else now)
+            return None
+
+        if manager is None or device is None or s['status'] != 'down':
+            return None
+        previous = Alert.query.filter(Alert.alert_type.in_(CONNECTIVITY_ALERTS), Alert.resolved.is_(True)).order_by(
+            Alert.created_at.desc(), Alert.id.desc()
+        ).first()
+        if previous:
+            # Manually closing the alert does not start a second incident during the same outage.
+            gateway_replied = WanCheck.gateway_up.is_(True)
+            if previous.alert_type == 'wan_down':
+                gateway_replied = gateway_replied | WanCheck.gateway_ip.is_(None)
+            recovered = WanCheck.query.filter(
+                WanCheck.timestamp > previous.created_at, gateway_replied,
+                WanCheck.internet_up.is_(True) | WanCheck.secondary_up.is_(True),
+            ).first()
+            if recovered is None:
+                return None
+        if s['gateway_failures'] >= threshold:
+            return manager.create_alert(device.id, 'gateway_down', 'critical',
+                                        f"Gateway {s['gateway_ip']} missed {s['gateway_failures']} consecutive checks",
+                                        subtype='gateway', notify=notify)
+        return manager.create_alert(device.id, 'wan_down', 'critical',
+                                    f"Both external targets ({s['target']} and {s['secondary_target']}) missed "
+                                    f"{s['consecutive_failures']} consecutive checks", subtype='internet', notify=notify)
 
     def _push(self):
         socketio = getattr(self.app, 'socketio', None)
@@ -197,23 +258,34 @@ class WanMonitor:
         since = datetime.utcnow() - timedelta(hours=hours)
         rows = WanCheck.query.filter(WanCheck.timestamp >= since).order_by(WanCheck.timestamp.asc()).all()
         total = len(rows)
-        up = sum(1 for r in rows if r.internet_up)
+        observed = [row for row in rows if row.effective_internet_up is not None]
+        up = sum(row.effective_internet_up for row in observed)
+        primary_up = sum(row.internet_up for row in observed)
         rtts = [r.target_rtt_ms for r in rows if r.target_rtt_ms is not None]
         step = max(1, total // 200)
-        timeline = [{'t': r.timestamp.isoformat() + 'Z', 'internet_up': r.internet_up, 'gateway_up': r.gateway_up,
+        timeline = [{'t': r.timestamp.isoformat() + 'Z', 'internet_up': r.effective_internet_up,
+                     'primary_up': r.internet_up if r.target else None, 'secondary_target': r.secondary_target,
+                     'secondary_up': r.secondary_up, 'secondary_rtt_ms': r.secondary_rtt_ms,
+                     'gateway_up': r.gateway_up if r.gateway_ip else None,
                      'target_rtt_ms': r.target_rtt_ms, 'gateway_rtt_ms': r.gateway_rtt_ms}
                     for i, r in enumerate(rows) if i % step == 0]
         s = self.state
+        secondary = ({'target': s['secondary_target'], 'up': s['secondary_up'], 'rtt_ms': s['secondary_rtt_ms']}
+                     if s['secondary_target'] else None)
         return {
             'status': s['status'],
             'gateway': {'ip': s['gateway_ip'], 'up': s['gateway_up'], 'rtt_ms': s['gateway_rtt_ms']},
-            'internet': {'target': s['target'], 'up': s['internet_up'], 'rtt_ms': s['target_rtt_ms']},
+            'internet': {'target': s['target'], 'up': s['internet_up'], 'rtt_ms': s['target_rtt_ms'],
+                         'primary_up': s['primary_up'], 'secondary': secondary},
             'consecutive_failures': s['consecutive_failures'],
+            'active_alert_id': s['active_alert_id'],
+            'active_alert_type': s['active_alert_type'],
             'last_check': s['last_check'],
             'last_change': s['last_change'],
             'hours': hours,
             'checks': total,
-            'availability_pct': round(up / total * 100, 1) if total else None,
+            'availability_pct': round(up / len(observed) * 100, 1) if observed else None,
+            'primary_availability_pct': round(primary_up / len(observed) * 100, 1) if observed else None,
             'avg_rtt_ms': round(sum(rtts) / len(rtts), 1) if rtts else None,
             'check_interval': self.interval(),
             'service_checks': self.service_checks.snapshot(history=False),

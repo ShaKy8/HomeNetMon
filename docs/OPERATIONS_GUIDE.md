@@ -138,9 +138,10 @@ systemctl --user start homenetmon && ./health_check.sh
 - The Alerts page filters server-side (status, severity, time, search) and supports acknowledge /
   resolve / delete per alert, per selection and for every alert matching the current filters.
 - **Notification policy** (Settings → Alerts): which types notify (device down, back online, new
-  device, security, scan complete) and quiet hours; critical alerts always notify. Every alert is
+  device, security, scan complete) and quiet hours. Critical alerts bypass quiet hours. Every alert is
   recorded; `Alert.notification_status` says whether it was `sent`, `failed`, `none` (no channel
-  enabled) or `suppressed` (policy). Nothing is seeded any more; suppression rules under
+  enabled), `suppressed` (policy), or `grouped` (a delivered connectivity alert covered the same
+  observation). Nothing is seeded any more; suppression rules under
   **Alerts → Quiet hours & rules** are for per-device / per-type exceptions.
 - Per device: **Alert when down** on the device page (or the bell in the dashboard table). Phones,
   Apple devices and unidentified hosts are silent unless switched on; routers and servers always alert.

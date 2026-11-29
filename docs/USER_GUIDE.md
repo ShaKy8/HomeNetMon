@@ -11,8 +11,9 @@ count, and the header indicates whether live updates are connected.
 - **Since your last check** summarizes reported problems, confirmed recoveries, newly discovered devices, and
   IP address changes on critical devices. The first view covers the past day. **Mark checked** saves the
   review time in this browser. The review window covers at most 30 days.
-- During connectivity issues, Overview brings the latest gateway and internet checks together with device
-  alerts recorded within 15 minutes of the network alert. Similar timing suggests where to look first.
+- During connectivity issues, Overview shows gateway, external ping, and DNS evidence together. A second
+  external destination is checked after the primary misses. A reply from either target shows external reachability.
+  Use **Incident evidence** on a recorded network alert to open its time window. Nearby device alerts give context.
 - **Services** shows the latest results for DNS and LAN web checks. Expand a check to see 24-hour availability,
   response time, and saved outage and recovery timestamps. **Service checks** in Settings manages these targets.
 - **Incident timeline** opens the gateway, external ping, DNS, and web check history in Trends.
@@ -62,7 +63,8 @@ count, and the header indicates whether live updates are connected.
 - **Quiet hours & rules** suppresses alerts by device, type, severity and daily window. Global
   notification policy lives in Settings.
 - **Notification log** lists the last seven days of delivery attempts, including delivery errors
-  and links to devices.
+  and links to devices. Related DNS timeouts or gateway device alerts can be grouped with a delivered network
+  notification. Their individual records remain in Alerts.
 
 ## Trends (`/analytics`)
 
@@ -78,7 +80,8 @@ the HomeNetMon host's interfaces.
   physical port mapping require a source that reports them.
 - **Incidents** combines the failed probes in time order. It shows the first and last miss, the next adjacent reply
   when available, and how many paired gateway or external probes replied. The window covers a maximum of 30 days.
-  **Download probe CSV** includes the window's recorded samples in UTC and omits DNS and HTTP targets.
+  **Copy support summary** gives you UTC times, sample counts, and gaps without including private addresses,
+  service names, or URLs. **Download probe CSV** includes the window's recorded samples in UTC.
 
 ## Network map (`/network-map`)
 

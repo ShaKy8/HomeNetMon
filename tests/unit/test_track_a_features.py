@@ -36,14 +36,14 @@ class TestSuppressionRulesUi:
 
 class TestNewDeviceAlerts:
 
-    def test_scanner_records_an_alert_for_each_new_device(self, app, db_session):
+    def test_scanner_records_an_alert_for_each_new_device(self, app, db_session, monkeypatch):
         from monitoring.alerts import AlertManager
         from monitoring.scanner import NetworkScanner
         d = Device(ip_address='192.168.1.200', mac_address='00:cd:00:00:00:01', hostname='newbie', device_type='phone',
                    is_monitored=True, last_seen=datetime.utcnow())
         db_session.add(d); db_session.commit()
-        app.alert_manager = AlertManager(app=app)
-        app.alert_manager.send_alert_notifications = lambda alert: None
+        monkeypatch.setattr(app, 'alert_manager', AlertManager(app=app))
+        monkeypatch.setattr(app.alert_manager, 'send_alert_notifications', lambda alert: None)
         scanner = NetworkScanner(app=app)
         scanner._new_devices_found = [{'ip': '192.168.1.200', 'mac': '00:cd:00:00:00:01', 'hostname': 'newbie', 'device_type': 'phone', 'vendor': None}]
         with app.app_context():

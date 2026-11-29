@@ -299,9 +299,9 @@ class TestScanNotifications:
             scanner._notify_scan_results(total_devices=3)
             push.send_network_scan_complete.assert_called_once()
 
-    def test_first_five_new_devices_notify_the_rest_are_recorded(self, app, db_session):
+    def test_first_five_new_devices_notify_the_rest_are_recorded(self, app, db_session, monkeypatch):
         from monitoring.scanner import NetworkScanner
-        app.alert_manager = AlertManager(app=app)
+        monkeypatch.setattr(app, 'alert_manager', AlertManager(app=app))
         scanner = NetworkScanner(app=app)
         found = []
         with app.app_context():
@@ -320,12 +320,12 @@ class TestScanNotifications:
 
 class TestPerformanceAlertsFollowThePolicy:
 
-    def test_silent_device_raises_no_performance_alert(self, app, db_session):
+    def test_silent_device_raises_no_performance_alert(self, app, db_session, monkeypatch):
         from services.performance_monitor import PerformanceMonitor
         from models import PerformanceMetrics
         with app.app_context():
-            app.alert_manager = AlertManager(app=app)
-            app.alert_manager.send_alert_notifications = lambda alert: None
+            monkeypatch.setattr(app, 'alert_manager', AlertManager(app=app))
+            monkeypatch.setattr(app.alert_manager, 'send_alert_notifications', lambda alert: None)
             monitor = PerformanceMonitor(app=app)
             phone = _device(device_type='phone', last_seen=datetime.utcnow())
             camera = _device(device_type='camera', ip_address='192.168.1.78', mac_address='00:ab:00:00:00:78',

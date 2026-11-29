@@ -9,7 +9,7 @@ from email.mime.multipart import MIMEMultipart
 from models import db, Device, Alert, MonitoringData, Configuration, PerformanceMetrics, AVAILABILITY_ALERT_TYPES
 from config import Config
 from constants import ALERT_STARTUP_GRACE_SECONDS, DEFAULT_DEVICE_DOWN_MINUTES, DEFAULT_HIGH_LATENCY_MS
-from monitoring.notification_policy import NotificationPolicy
+from monitoring.notification_policy import NotificationPolicy, connectivity_notification_group
 from services.push_notifications import push_service
 
 logger = logging.getLogger(__name__)
@@ -205,7 +205,7 @@ class AlertManager:
             logger.info(f"Device recovery alert created for {device.display_name}")
         return recovery_alert
 
-    def resolve_alerts(self, dry_run=False, *, service_check_ids=None):
+    def resolve_alerts(self, dry_run=False, *, service_check_ids=None, wan_alert_ids=None, wan_resolved_at=None):
         """Resolve open alerts whose condition has cleared.
 
         Runs once per AlertManager cycle (every 10 minutes) inside an app
@@ -223,23 +223,28 @@ class AlertManager:
         - new_device (informational): older than 24 h.
         - stale: any open alert older than ``alert_max_open_days`` (default 30).
 
-        With ``service_check_ids``, apply only the service producer's current outage set.
+        Use ``service_check_ids`` or ``wan_alert_ids`` to apply only that producer's observations.
         Returns a dict of counts per rule. With ``dry_run=True`` nothing is
         written or emitted; the counts say what a real run would do.
         """
-        if service_check_ids is not None:
-            alerts = Alert.query.filter_by(alert_type='service_check_down', resolved=False).filter(
-                Alert.alert_subtype.not_in(service_check_ids)
-            ).all()
+        if service_check_ids is not None or wan_alert_ids is not None:
+            query = Alert.query.filter_by(resolved=False)
+            if wan_alert_ids is not None:
+                rule = 'connectivity'
+                query = query.filter(Alert.alert_type.in_(('wan_down', 'gateway_down')), Alert.id.in_(wan_alert_ids))
+            else:
+                rule = 'service_check_down'
+                query = query.filter_by(alert_type=rule).filter(Alert.alert_subtype.not_in(service_check_ids))
+            alerts = query.all()
             if not dry_run and alerts:
-                now = datetime.utcnow()
+                now = wan_resolved_at if wan_alert_ids is not None and wan_resolved_at is not None else datetime.utcnow()
                 for alert in alerts:
                     alert.resolved = True
                     alert.resolved_at = now
                 db.session.commit()
                 for alert in alerts:
                     self._emit_alert_update(alert, 'resolved')
-            return {'service_check_down': len(alerts)}
+            return {rule: len(alerts)}
 
         counts = {'device_down': 0, 'high_latency': 0, 'performance': 0, 'new_device': 0, 'stale': 0}
         if not self.app:
@@ -333,7 +338,7 @@ class AlertManager:
                 stale_alerts = Alert.query.filter(
                     Alert.resolved == False,
                     Alert.created_at < stale_cutoff,
-                    Alert.alert_type != 'service_check_down',
+                    Alert.alert_type.not_in(('service_check_down', 'wan_down', 'gateway_down')),
                 ).all()
                 for alert in stale_alerts:
                     _resolve(alert, 'stale', '[auto-resolved: stale]')
@@ -501,7 +506,7 @@ This is an automated message from HomeNetMon.
 
         The alert row already exists; this only decides who hears about it. The outcome
         is written back to the alert (notification_status: sent / failed / none /
-        suppressed) so the Alerts page can show it.
+        suppressed / grouped) so the Alerts page can show it.
         """
         try:
             allowed, reason = NotificationPolicy.load().allows(alert.alert_type, alert.severity)
@@ -509,6 +514,18 @@ This is an automated message from HomeNetMon.
                 alert.notification_status = 'suppressed'
                 db.session.commit()
                 logger.info(f"Notification for {alert.alert_type} on device {alert.device_id} not sent: {reason}")
+                return False
+
+            try:
+                parent_id = connectivity_notification_group(alert)
+            except Exception as e:
+                logger.warning(f"Could not group the notification for alert {alert.id}: {e}")
+                db.session.rollback()
+                parent_id = None
+            if parent_id is not None:
+                alert.notification_status = 'grouped'
+                db.session.commit()
+                logger.info(f"Alert {alert.id} notification grouped with connectivity alert {parent_id}")
                 return False
 
             channels = {
@@ -680,7 +697,8 @@ This is an automated message from HomeNetMon.
                 return None
         existing = Alert.query.filter_by(device_id=device_id, alert_type=alert_type,
                                          alert_subtype=subtype, resolved=False).first()
-        if existing:
+        # Old releases left informational WAN recovery rows open.
+        if existing and not (resolved and alert_type == 'wan_recovery'):
             logger.debug(f"Alert {alert_type}/{subtype} already active for device {device_id}")
             return None
         if not self._should_create_alert(alert_type, device_id, message, severity):

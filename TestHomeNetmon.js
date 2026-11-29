@@ -162,6 +162,8 @@ test.describe('Dashboard', () => {
       '/alerts?alert_id=21&device_id=7&alert_type=device_down&status=all');
     await expect(connection.getByRole('link', {name: /^Internet alert/})).toHaveAttribute('href',
       '/alerts?alert_id=22&alert_type=wan_down&status=all');
+    await expect(connection.getByRole('link', {name: 'Incident evidence'})).toHaveAttribute('href',
+      '/analytics?incident=22#incidents');
 
     const changes = page.getByRole('region', {name: 'Since your last check'});
     await expect(changes).toContainText('Past 24 hours');
@@ -193,6 +195,58 @@ test.describe('Dashboard', () => {
     await page.setViewportSize({width: 390, height: 844});
     await expect(changes.getByRole('button', {name: 'Mark checked'})).toBeVisible();
     expect(await page.locator('.overview').evaluate(panel => panel.scrollWidth <= panel.clientWidth + 1)).toBeTruthy();
+  });
+
+  test('overview distinguishes paired WAN misses, an unknown gateway, and timed DNS evidence', async ({ page }) => {
+    const now = new Date().toISOString();
+    let secondaryUp = true;
+    let gatewayUp = null;
+    let issues = [];
+    let wanRequests = 0;
+    await page.route('**/api/monitoring/wan?hours=1', route => {
+      wanRequests++;
+      return route.fulfill({json: {
+        last_check: now, check_interval: 60, gateway: {up: gatewayUp},
+        internet: {up: secondaryUp, primary_up: false, target: '1.1.1.1', secondary: {up: secondaryUp, target: '8.8.8.8'}},
+        active_alert_id: secondaryUp ? null : 91, active_alert_type: secondaryUp ? null : 'wan_down',
+        service_checks: {monitors: [
+          {id: 'legacy-dns', kind: 'dns', name: 'DNS lookup', target: 'example.com', enabled: true,
+            latest: {up: true, checked_at: now, detail: 'Resolved an IPv4 address'}},
+        ]},
+      }});
+    });
+    await page.route('**/api/monitoring/overview*', route => route.fulfill({json: {
+      as_of: now, issues, issue_count: issues.length, connectivity: null,
+    }}));
+    await page.goto('/');
+    const evidence = page.getByRole('region', {name: 'Connection evidence'});
+    await expect(page.locator('#hero-internet')).toHaveText('Secondary replied');
+    await expect(page.locator('#overview-gateway')).toHaveText('Status unknown');
+    await expect(evidence).toContainText('Gateway unknown · Internet reachable');
+    await expect(evidence).toContainText('Primary 1.1.1.1 missed · Secondary 8.8.8.8 replied');
+    await expect(evidence).toContainText('Latest DNS · DNS lookup · Resolved · Checked');
+    await expect(evidence.getByRole('link', {name: 'Incident evidence'})).toBeHidden();
+
+    secondaryUp = false;
+    await page.getByRole('button', {name: 'Reload data'}).click();
+    await expect(page.locator('#hero-internet')).toHaveText('Both targets missed');
+    await expect(evidence).toContainText('Gateway unknown · No external replies');
+    await expect(evidence).toContainText('Primary 1.1.1.1 missed · Secondary 8.8.8.8 missed');
+    await expect(evidence.getByRole('link', {name: 'Incident evidence'})).toHaveAttribute('href',
+      '/analytics?incident=91#incidents');
+    expect(wanRequests).toBe(2);
+
+    gatewayUp = false;
+    issues = [{title: 'Internet check failed', message: 'Both external targets missed.', alert_type: 'wan_down',
+      alert_id: 91, count: 1, recent_count: 1, first_at: now, last_at: now}];
+    await page.getByRole('button', {name: 'Reload data'}).click();
+    await expect(evidence).toContainText('Gateway unreachable · No external replies');
+    const issueList = page.locator('#overview-issues');
+    await expect(issueList.getByRole('link', {name: 'Internet check failed'})).toHaveCount(1);
+    await expect(issueList.getByRole('link', {name: 'Gateway is unreachable'})).toHaveCount(0);
+    await expect(evidence.getByRole('link', {name: 'Incident evidence'})).toHaveAttribute('href',
+      '/analytics?incident=91#incidents');
+    expect(wanRequests).toBe(3);
   });
 
   test('overview labels the capped window and accepts a check when browser storage is blocked', async ({ page }) => {
@@ -645,6 +699,18 @@ test.describe('Service checks and availability', () => {
 });
 
 test.describe('Alerts page', () => {
+  test('alert details show when a network notification covered the alert', async ({ page }) => {
+    const alert = {
+      id: 12, device_id: 42, device_name: 'Example router', alert_type: 'service_check_down',
+      title: 'DNS check failed', message: 'The DNS query timed out', severity: 'warning',
+      created_at: '2025-01-01T00:00:00Z', notification_status: 'grouped',
+    };
+    await page.route('**/api/monitoring/alerts?*', route => route.fulfill({json: {alerts: [alert]}}));
+    await page.goto('/alerts?alert_id=12');
+    await expect(page.getByText('Grouped with network alert', {exact: true})).toBeVisible();
+    await expect(page.getByText('The DNS query timed out')).toBeVisible();
+  });
+
   test('exact alerts and device return links preserve context', async ({ page }) => {
     const alert = {
       id: 11, device_id: 42, device_name: 'Example router', alert_type: 'wan_down',
@@ -690,6 +756,60 @@ test.describe('Alerts page', () => {
 });
 
 test.describe('Redesigned workspaces', () => {
+  test('linked incident pins its window and offers the redacted support summary', async ({ page }) => {
+    const through = new Date(Date.now() - 1000).toISOString();
+    const started = new Date(Date.parse(through) - 120000).toISOString();
+    const since = new Date(Date.parse(started) - 600000).toISOString();
+    const summary = `Support summary\nUTC window: ${since} – ${through}\nPrimary 1.1.1.1 · Secondary 8.8.8.8\n2 paired checks\nLAN web: 3 passed\nDNS: 3 passed`;
+    const requests = [];
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, 'clipboard', {configurable: true, value: {writeText: async value => {
+        if (window['blockClipboard']) throw new Error('Clipboard unavailable');
+        window['copiedSummary'] = value;
+      }}});
+    });
+    await page.route('**/api/monitoring/incidents?*', route => {
+      const params = new URL(route.request().url()).searchParams;
+      const id = params.get('incident');
+      requests.push(id || params.get('hours'));
+      if (id === '99999') return route.fulfill({status: 404, json: {message: 'Alert unavailable'}});
+      return route.fulfill({json: {
+        since, through, incident_count: 0, incidents: [], support_summary: summary,
+        incident: id ? {id: 91, type: 'wan_down', started_at: started, ended_at: null, status: 'ongoing'} : null,
+        probes: {secondary: {samples: 2, misses: 1, loss_pct: 50, avg_response_ms: 14, peak_response_ms: 14}},
+        targets: {external: ['1.1.1.1'], secondary: ['8.8.8.8']},
+        corroboration: {both_missed: 1, both_missed_gateway_replied: 1, secondary_replied: 1, primary_misses_unchecked: 0},
+      }});
+    });
+    await page.goto('/analytics?incident=91&hours=168#incidents');
+    await expect(page.locator('#incident-selection')).toContainText('Internet alert · Started');
+    await expect(page.locator('#incident-selection')).toContainText('Ongoing');
+    await expect(page.locator('#incident-probes')).toContainText('Secondary external ping · 8.8.8.8');
+    await expect(page.locator('#incident-corroboration')).toContainText('Both targets missed in 1 check');
+    await expect(page.getByRole('link', {name: 'Download probe CSV'})).toHaveAttribute('href', /incidents\.csv\?incident=91&through=/);
+    const copy = page.getByRole('button', {name: 'Copy support summary'});
+    await copy.click();
+    await expect(page.locator('#incident-copy-status')).toHaveText('Support summary copied.');
+    expect(await page.evaluate(() => window['copiedSummary'])).toBe(summary);
+    await page.evaluate(() => { window['blockClipboard'] = true; });
+    await copy.click();
+    const field = page.getByRole('textbox', {name: 'Support summary'});
+    await expect(field).toHaveValue(summary);
+    await expect(field).toBeFocused();
+    expect(await field.evaluate(element => element['selectionEnd'] - element['selectionStart'])).toBe(summary.length);
+    await page.reload();
+    await expect(page.locator('#incident-selection')).toContainText('Ongoing');
+    await page.getByRole('button', {name: 'Show rolling history'}).click();
+    await expect(page).toHaveURL(/analytics\?hours=168#incidents$/);
+    await expect(page.getByLabel('Time range')).toHaveValue('168');
+    await expect(page.locator('#incident-selection')).toBeHidden();
+    expect(requests).toEqual(['91', '91', '168']);
+
+    await page.goto('/analytics?incident=99999#incidents');
+    await expect(page.locator('#trends-status')).toContainText('This linked incident is unavailable.');
+    await expect(page.getByRole('button', {name: 'Show rolling history'})).toBeVisible();
+  });
+
   test('Incident timeline pairs probe evidence and downloads the selected UTC window', async ({ page }) => {
     await page.setViewportSize({width: 390, height: 844});
     await page.addInitScript(() => localStorage.setItem('homenetmon-theme', 'dark'));

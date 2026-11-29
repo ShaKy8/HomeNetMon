@@ -404,6 +404,51 @@ class TestConnectionEvidence:
         assert empty['probes']['external']['samples'] == 0 and empty['probes']['external']['loss_pct'] is None
         assert client.get(path, query_string={'through': '2020-01-01T00:00:00'}).status_code == 400
 
+    def test_selected_alert_and_export_share_corroborated_evidence(self, client, db_session, device):
+        from models import ServiceCheckSample, ServiceCheckTarget, WanCheck
+
+        start = datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0) - timedelta(hours=1)
+        end = start + timedelta(minutes=10)
+        alert = Alert(device_id=device.id, alert_type='wan_down', severity='critical',
+                      message='Private incident notes', created_at=start, resolved=True, resolved_at=end)
+        private_service = ServiceCheckTarget(monitor_id='one', revision='1', kind='http', name='Private NAS',
+                                             target='http://192.168.1.20/health?secret=test')
+        db_session.add_all([alert, private_service])
+        db_session.flush()
+        db_session.add(ServiceCheckSample(target_id=private_service.id, timestamp=start, up=True,
+                                          detail='HTTP 200', response_ms=12, consecutive_failures=0))
+        for offset, second, gateway_up in [(-20, None, False), (-5, None, True),
+                                          (-1, True, True), (0, False, True), (26, False, True)]:
+            db_session.add(WanCheck(timestamp=start + timedelta(minutes=offset), gateway_ip=device.ip_address,
+                                    gateway_up=gateway_up, target='1.1.1.1', internet_up=False,
+                                    secondary_target='9.9.9.9' if second is not None else None,
+                                    secondary_up=second, secondary_rtt_ms=11 if second else None))
+        db_session.commit()
+
+        path = '/api/monitoring/incidents'
+        report = client.get(path, query_string={'incident': alert.id}).get_json()
+        assert report['incident'] == {
+            'id': alert.id, 'type': 'wan_down', 'started_at': start.isoformat() + 'Z',
+            'ended_at': end.isoformat() + 'Z', 'status': 'resolved',
+        }
+        assert report['since'] == (start - timedelta(minutes=15)).isoformat() + 'Z'
+        assert report['through'] == (end + timedelta(minutes=15)).isoformat() + 'Z'
+        assert report['probes']['secondary']['samples'] == 2
+        assert report['corroboration'] == {
+            'both_missed': 1, 'both_missed_gateway_replied': 1, 'secondary_replied': 1, 'primary_misses_unchecked': 1,
+        }
+        assert report['primary_gaps'] == 1
+        summary = report['support_summary']
+        assert '9.9.9.9' in summary and 'Checks with both external targets missed — 1' in summary
+        assert 'Private' not in summary and 'secret' not in summary and device.ip_address not in summary
+        csv_response = client.get(path + '.csv', query_string={'incident': alert.id, 'through': report['through']})
+        rows = list(csv.DictReader(io.StringIO(csv_response.get_data(as_text=True))))
+        assert len(rows) == sum(stats['samples'] for stats in report['probes'].values())
+        assert {row['result'] for row in rows if row['probe'] == 'secondary'} == {'reply', 'missed'}
+        assert client.get(path, query_string={'incident': '0'}).status_code == 400
+        unrelated = Alert.query.filter_by(alert_type='device_down').first()
+        assert client.get(path, query_string={'incident': unrelated.id}).status_code == 404
+
 
 class TestConfig:
 

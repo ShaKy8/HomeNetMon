@@ -1340,6 +1340,9 @@ class PerformanceMetrics(db.Model):
             return None
 
 
+WAN_SECONDARY_COLUMNS = {'secondary_target': 'VARCHAR(45)', 'secondary_up': 'BOOLEAN', 'secondary_rtt_ms': 'FLOAT'}
+
+
 class WanCheck(db.Model):
     """One internet / gateway reachability probe (monitoring/wan_monitor.py)."""
     __tablename__ = 'wan_checks'
@@ -1351,13 +1354,25 @@ class WanCheck(db.Model):
     gateway_up = db.Column(db.Boolean, default=False, nullable=False)
     target = db.Column(db.String(255))
     target_rtt_ms = db.Column(db.Float)
+    # This remains the original primary observation for earlier callers and reports.
     internet_up = db.Column(db.Boolean, default=False, nullable=False)
+    secondary_target = db.Column(db.String(45))
+    secondary_up = db.Column(db.Boolean)
+    secondary_rtt_ms = db.Column(db.Float)
+
+    @property
+    def effective_internet_up(self):
+        if not self.target:
+            return None
+        return bool(self.internet_up or self.secondary_up)
 
     def to_dict(self):
         return {
             'timestamp': self.timestamp.isoformat() + 'Z',
             'gateway_ip': self.gateway_ip, 'gateway_rtt_ms': self.gateway_rtt_ms, 'gateway_up': self.gateway_up,
             'target': self.target, 'target_rtt_ms': self.target_rtt_ms, 'internet_up': self.internet_up,
+            'secondary_target': self.secondary_target, 'secondary_up': self.secondary_up,
+            'secondary_rtt_ms': self.secondary_rtt_ms,
         }
 
 
@@ -1438,6 +1453,7 @@ def init_db(app):
         _ensure_columns('configuration', {'version': 'INTEGER DEFAULT 1'})
         _ensure_columns('devices', {'notes': 'TEXT', 'tags': 'VARCHAR(255)', 'mdns_services': 'VARCHAR(500)',
                                     'alert_on_down': 'BOOLEAN', **DEVICE_AVAILABILITY_COLUMNS})
+        _ensure_columns('wan_checks', WAN_SECONDARY_COLUMNS)
 
         seed_default_configuration()
 

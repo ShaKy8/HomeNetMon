@@ -56,7 +56,7 @@
 .overview-changes { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .9rem; margin-top: .75rem; }
 .overview-changes:not([hidden]), .overview-connectivity:not([hidden]) { display: grid; }
 .overview-changes h3 { font-size: .95rem; margin: 0; }
-.overview-connectivity { gap: .35rem; padding: .65rem 0; border-bottom: 1px solid var(--line); }
+.overview-connectivity { gap: .35rem; padding: .65rem 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .overview-connectivity h3 { margin: 0; font-size: .95rem; }
 .overview-related { padding-inline-start: 1.25rem; margin: 0; overflow-wrap: anywhere; }
 .overview-related li + li { margin-top: .25rem; }
@@ -384,9 +384,14 @@
             <section class="overview-connectivity" id="overview-connectivity" aria-labelledby="overview-connectivity-title" hidden>
                 <div class="overview-panel-heading">
                     <h3 id="overview-connectivity-title">Connection evidence</h3>
-                    <a id="overview-connectivity-alert" class="small" hidden></a>
+                    <div class="overview-issue-links small">
+                        <a id="overview-connectivity-alert" hidden></a>
+                        <a id="overview-connectivity-history" hidden>Incident evidence</a>
+                    </div>
                 </div>
                 <p id="overview-connectivity-check" class="overview-muted"></p>
+                <p id="overview-connectivity-pair" class="overview-muted small" hidden></p>
+                <p id="overview-connectivity-dns" class="overview-muted small"></p>
                 <p id="overview-connectivity-related-title" class="small" hidden></p>
                 <ul id="overview-connectivity-related" class="overview-related small" hidden></ul>
             </section>
