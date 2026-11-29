@@ -630,12 +630,10 @@ class TestNetworkScannerThreading:
 
         assert scanner.is_scanning is False
 
-        # Simulate manual scan start
-        scanner.is_scanning = True
-        assert scanner.is_scanning is True
+        with scanner._scan_lock:
+            assert scanner.is_scanning is True
+            assert scanner.scan_network() is False
 
-        # Simulate manual scan end
-        scanner.is_scanning = False
         assert scanner.is_scanning is False
 
 
@@ -716,18 +714,19 @@ class TestNewDeviceNotifications:
     def test_no_notification_for_existing_devices(self, mock_mac_parser, mock_nmap, app, db_session):
         """Test no notification for existing devices."""
         # Create existing device
-        existing_device = DeviceFactory.create(ip_address='192.168.1.10')
+        existing_device = DeviceFactory.create(ip_address='192.168.1.10', mac_address='00:11:22:33:44:99',
+                                               vendor='Test Vendor')
 
         scanner = NetworkScanner(app=app)
 
         # Track devices before scan (include existing)
-        scanner._devices_before_scan = {existing_device.ip_address}
+        scanner._devices_before_scan = {existing_device.mac_address}
         scanner._new_devices_found = []
 
         # Mock finding the same device
         device_info = {
             'ip': '192.168.1.10',
-            'mac': '00:11:22:33:44:99',
+            'mac': existing_device.mac_address,
             'vendor': 'Test Vendor',
             'hostname': 'test-device'
         }

@@ -1,7 +1,6 @@
 // @ts-check
-// Non-destructive browser checks for HomeNetMon. Every test only navigates and reads;
-// nothing clicks Scan, Delete, or submits a form. playwright.config.js refuses to run
-// without BASE_URL (or CI), so this cannot target the production instance by accident.
+// Browser checks for HomeNetMon. Scan tests mock fetch and Socket.IO.
+// playwright.config.js requires BASE_URL (or CI) to keep the target explicit.
 const { test, expect } = require('@playwright/test');
 
 const PAGES = ['/', '/alerts', '/analytics', '/network-map', '/security', '/settings', '/about'];
@@ -49,6 +48,46 @@ test.describe('Pages render without script errors', () => {
 });
 
 test.describe('Dashboard', () => {
+  for (const finishBeforeResponse of [false, true]) {
+    const order = finishBeforeResponse ? 'before' : 'after';
+    test(`scan results stay visible when completion arrives ${order} the response`, async ({ page }) => {
+      const elements = ['scan-status', 'scan-progress-container', 'scan-progress-bar', 'scan-progress-percentage',
+        'scan-phase-text', 'devices-found', 'new-devices', 'scan-duration', 'eta-time'];
+      await page.setContent('<button id="scan-network">Scan Network</button>' +
+        elements.map((id) => `<div id="${id}" class="hidden"></div>`).join(''));
+      await page.addScriptTag({ path: require('node:path').join(__dirname, 'static/js/dashboard-page.js') });
+
+      const reloads = await page.evaluate(async (finishEarly) => {
+        const handlers = {};
+        let reloads = 0;
+        const finish = () => {
+          handlers.scan_progress({ progress: 100, devices_found: 4, new_devices: 2 });
+          handlers.scan_completed({ devices_found: 4 });
+        };
+        Object.assign(window, {
+          liveSocket: () => ({ on: (event, handler) => { handlers[event] = handler; } }),
+          debounce: (handler) => handler,
+          showToast: () => {},
+          loadDevices: () => { reloads++; },
+          fetch: async () => {
+            handlers.scan_started();
+            if (finishEarly) finish();
+            return new Response('{"success":true}');
+          },
+        });
+        window['initializeSocket']();
+        await window['scanNetwork']();
+        if (!finishEarly) finish();
+        return reloads;
+      }, finishBeforeResponse);
+
+      expect(reloads).toBe(1);
+      await expect(page.locator('#devices-found')).toHaveText('4');
+      await expect(page.locator('#new-devices')).toHaveText('2');
+      await expect(page.locator('#scan-network')).toBeEnabled();
+    });
+  }
+
   test('hero tiles are populated from the summary API', async ({ page }) => {
     await page.goto('/');
     await expect(page.locator('#hero-total-devices')).not.toHaveText('--', { timeout: 15000 });

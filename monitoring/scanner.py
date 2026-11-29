@@ -25,7 +25,7 @@ class NetworkScanner:
         self._mdns_budget = 0          # unicast mDNS probes allowed in the current scan
         self._dhcp_leases = None       # cached DHCP_LEASES_FILE contents for the current scan
         self.is_running = False
-        self.is_scanning = False  # Track manual scan status
+        self._scan_lock = threading.Lock()
         self.scan_thread = None
         self._stop_event = threading.Event()
         self.app = app
@@ -39,20 +39,20 @@ class NetworkScanner:
         self._devices_before_scan = set()
         self._new_devices_found = []
 
-    def _emit_scan_progress(self, progress, stage, devices_found=0, new_devices=0):
-        """Emit scan progress via WebSocket"""
+    @property
+    def is_scanning(self):
+        return self._scan_lock.locked()
+
+    def _emit_scan_event(self, event, **data):
         try:
             if hasattr(self.app, 'socketio'):
-                self.app.socketio.emit('scan_progress', {
-                    'progress': progress,
-                    'stage': stage,
-                    'devices_found': devices_found,
-                    'new_devices': new_devices,
-                    'timestamp': datetime.utcnow().isoformat()
-                })
-                logger.debug(f"Emitted scan progress: {progress}% - {stage}")
+                self.app.socketio.emit(event, {**data, 'timestamp': datetime.utcnow().isoformat() + 'Z'}, namespace='/')
         except Exception as e:
-            logger.error(f"Error emitting scan progress: {e}")
+            logger.error(f"Error emitting {event}: {e}")
+
+    def _emit_scan_progress(self, progress, stage, devices_found=0, new_devices=0):
+        self._emit_scan_event('scan_progress', progress=progress, stage=stage,
+                              devices_found=devices_found, new_devices=new_devices)
 
     def get_config_value(self, key, default):
         """Get configuration value from database with hot-reload support"""
@@ -527,113 +527,105 @@ class NetworkScanner:
         return classify(hostname=device_info.get('hostname'), vendor=device_info.get('vendor'),
                         mac=device_info.get('mac'), services=device_info.get('services'))
 
-    def scan_network(self):
-        """Perform complete network scan and update database"""
+    def scan_network(self, *, background=False):
+        """Start a scan if idle, returning False when another scan owns the scanner."""
+        if not self._scan_lock.acquire(blocking=False):
+            return False
+        if background:
+            try:
+                threading.Thread(target=self._run_scan, kwargs={'manual': True},
+                                 name='ManualNetworkScan', daemon=True).start()
+            except BaseException:
+                self._scan_lock.release()
+                raise
+        else:
+            self._run_scan()
+        return True
+
+    def _run_scan(self, *, manual=False):
+        try:
+            if self._stop_event.is_set():
+                return
+            if manual:
+                self._emit_scan_event('scan_started', message='Network scan initiated')
+            count = self._scan_network()
+            if manual and count is not None:
+                self._emit_scan_event('scan_completed', devices_found=count,
+                                      message='Network scan completed successfully')
+        except Exception:
+            logger.exception("Error during network scan")
+            self._emit_scan_event('scan_error', error='Network scan failed. Check the service log for details.')
+            if not manual:
+                raise
+        finally:
+            self._scan_lock.release()
+
+    def _scan_network(self):
         logger.info("Starting network discovery scan")
         self._mdns_budget = 40
         self._dhcp_leases = None
 
-        # Set scanning flag
-        self.is_scanning = True
+        # Keep the initial read separate from the write transaction and the sweep.
+        with self.app.app_context():
+            self._devices_before_scan = {d.mac_address or d.ip_address for d in Device.query.all()}
+        self._new_devices_found = []
+        self._emit_scan_progress(5, 'Initializing scan...', 0, 0)
 
-        # Store existing devices before scan for new device detection (use MAC when available)
-        try:
-            with self.app.app_context():
-                existing_devices = Device.query.all()
-                self._devices_before_scan = set()
-                for device in existing_devices:
-                    # Use MAC address as primary identifier, fallback to IP for devices without MAC
-                    identifier = device.mac_address if device.mac_address else device.ip_address
-                    self._devices_before_scan.add(identifier)
-                self._new_devices_found = []
+        # Get network range from database configuration
+        network_range = self.get_config_value('network_range', Config.NETWORK_RANGE)
+        logger.info(f"Using network range: {network_range}")
 
-                # Emit initial progress
-                self._emit_scan_progress(5, 'Initializing scan...', 0, 0)
-        except Exception as e:
-            logger.error(f"Error getting existing devices: {e}")
-            self._devices_before_scan = set()
-            self._new_devices_found = []
+        # Get devices from ARP table (faster). The ARP cache also holds
+        # neighbours on other interfaces (Docker/libvirt bridges, VPNs);
+        # only the configured LAN range is monitored.
+        self._emit_scan_progress(15, 'Scanning ARP table...', 0, 0)
+        arp_devices = self.filter_to_network_range(self.get_arp_table(), network_range)
+        logger.info(f"Found {len(arp_devices)} devices in ARP table within {network_range}")
 
-        try:
-            # Use Flask application context for database operations
-            with self.app.app_context():
-                try:
-                    # Get network range from database configuration
-                    network_range = self.get_config_value('network_range', Config.NETWORK_RANGE)
-                    logger.info(f"Using network range: {network_range}")
+        # Merge with nmap scan results
+        self._emit_scan_progress(30, 'Running network discovery (nmap)...', len(arp_devices), 0)
+        nmap_devices = self.nmap_scan(network_range)
+        if self._stop_event.is_set():
+            # request_stop: the sweep was cut short, so record and announce nothing
+            logger.info("Network scan interrupted by a stop: nothing recorded")
+            return
+        logger.info(f"Found {len(nmap_devices)} devices with nmap scan")
+        self._emit_scan_progress(60, 'Merging scan results...', len(nmap_devices), 0)
 
-                    # Get devices from ARP table (faster). The ARP cache also holds
-                    # neighbours on other interfaces (Docker/libvirt bridges, VPNs);
-                    # only the configured LAN range is monitored.
-                    self._emit_scan_progress(15, 'Scanning ARP table...', 0, 0)
-                    arp_devices = self.filter_to_network_range(self.get_arp_table(), network_range)
-                    logger.info(f"Found {len(arp_devices)} devices in ARP table within {network_range}")
+        # Combine and deduplicate devices
+        all_devices = {}
 
-                    # Merge with nmap scan results
-                    self._emit_scan_progress(30, 'Running network discovery (nmap)...', len(arp_devices), 0)
-                    nmap_devices = self.nmap_scan(network_range)
-                    if self._stop_event.is_set():
-                        # request_stop: the sweep was cut short, so record and announce nothing
-                        logger.info("Network scan interrupted by a stop: nothing recorded")
-                        return
-                    logger.info(f"Found {len(nmap_devices)} devices with nmap scan")
-                    self._emit_scan_progress(60, 'Merging scan results...', len(nmap_devices), 0)
+        # Add ARP devices
+        for device in arp_devices:
+            all_devices[device['ip']] = device
 
-                    # Combine and deduplicate devices
-                    all_devices = {}
+        # Add nmap devices (may override ARP info)
+        for device in nmap_devices:
+            if device['ip'] in all_devices:
+                # Merge information
+                all_devices[device['ip']].update({k: v for k, v in device.items() if v})
+            else:
+                all_devices[device['ip']] = device
 
-                    # Add ARP devices
-                    for device in arp_devices:
-                        all_devices[device['ip']] = device
+        with self.app.app_context(), db.session.begin():
+            # Process each discovered device
+            self._emit_scan_progress(75, 'Processing discovered devices...', len(all_devices), 0)
+            for i, device_info in enumerate(all_devices.values()):
+                self.process_discovered_device(device_info)
 
-                    # Add nmap devices (may override ARP info)
-                    for device in nmap_devices:
-                        if device['ip'] in all_devices:
-                            # Merge information
-                            all_devices[device['ip']].update({k: v for k, v in device.items() if v})
-                        else:
-                            all_devices[device['ip']] = device
+                # Update progress for device processing
+                if i % 5 == 0:  # Update every 5 devices to avoid too many emissions
+                    progress = 75 + (i / len(all_devices)) * 15  # From 75% to 90%
+                    self._emit_scan_progress(progress, f'Processing device {i+1}/{len(all_devices)}...',
+                                             len(all_devices), len(self._new_devices_found))
 
-                    # Process each discovered device
-                    self._emit_scan_progress(75, 'Processing discovered devices...', len(all_devices), 0)
-                    for i, (ip, device_info) in enumerate(all_devices.items()):
-                        self.process_discovered_device(device_info)
+            self._emit_scan_progress(90, 'Updating database...', len(all_devices), len(self._new_devices_found))
 
-                        # Update progress for device processing
-                        if i % 5 == 0:  # Update every 5 devices to avoid too many emissions
-                            progress = 75 + (i / len(all_devices)) * 15  # From 75% to 90%
-                            self._emit_scan_progress(progress, f'Processing device {i+1}/{len(all_devices)}...', len(all_devices), len(self._new_devices_found))
-
-                    self._emit_scan_progress(90, 'Updating database...', len(all_devices), len(self._new_devices_found))
-
-                    # Commit the database changes
-                    db.session.commit()
-
-                    logger.info(f"Network scan completed. Processed {len(all_devices)} devices")
-
-                    self._emit_scan_progress(95, 'Finalizing results...', len(all_devices), len(self._new_devices_found))
-
-                    # Send push notifications for scan completion and new devices
-                    self._notify_scan_results(len(all_devices))
-
-                    # Emit final 100% completion
-                    self._emit_scan_progress(100, 'Scan completed successfully!', len(all_devices), len(self._new_devices_found))
-
-                except Exception as e:
-                    logger.error(f"Error during network scan: {e}")
-                    # Emit error event via WebSocket
-                    try:
-                        if hasattr(self.app, 'socketio'):
-                            self.app.socketio.emit('scan_error', {
-                                'error': str(e),
-                                'timestamp': datetime.utcnow().isoformat()
-                            }, namespace='/')
-                    except Exception as emit_error:
-                        logger.error(f"Error emitting scan error: {emit_error}")
-                    raise
-        finally:
-            # Always clear the scanning flag when done
-            self.is_scanning = False
+        logger.info(f"Network scan completed. Processed {len(all_devices)} devices")
+        self._emit_scan_progress(95, 'Finalizing results...', len(all_devices), len(self._new_devices_found))
+        self._notify_scan_results(len(all_devices))
+        self._emit_scan_progress(100, 'Scan completed successfully!', len(all_devices), len(self._new_devices_found))
+        return len(all_devices)
 
     def process_discovered_device(self, device_info):
         """Process a discovered device and update database using MAC-based identification"""
@@ -681,37 +673,11 @@ class NetworkScanner:
                                 logger.error(f"Two devices with same MAC {mac} and IP {ip} - skipping update")
                                 return
 
-                        # Log IP change to history table
-                        try:
-                            db.session.execute(db.text("""
-                                INSERT INTO device_ip_history
-                                (device_id, old_ip_address, new_ip_address, change_reason, changed_at, detected_by, change_detected_at, change_source)
-                                VALUES (:device_id, :old_ip, :new_ip, :reason, :changed_at, :detected_by, :change_detected_at, :change_source)
-                            """), {
-                                'device_id': device.id,
-                                'old_ip': old_ip,
-                                'new_ip': ip,
-                                'reason': 'DHCP IP address change detected during scan',
-                                'changed_at': datetime.utcnow().isoformat(),
-                                'detected_by': 'network_scanner',
-                                'change_detected_at': datetime.utcnow().isoformat(),
-                                'change_source': 'network_scanner'
-                            })
-
-                            # Update device IP address
-                            device.ip_address = ip
-                            ip_changed = True
-                            logger.info(f"Updated device {device.display_name} IP: {old_ip} -> {ip}")
-
-                        except Exception as e:
-                            logger.error(f"Error logging IP change for device {device.id}: {e}")
-                            # Even if history logging fails, try to update the IP
-                            try:
-                                device.ip_address = ip
-                                ip_changed = True
-                                logger.info(f"Updated device {device.display_name} IP: {old_ip} -> {ip} (history logging failed)")
-                            except Exception as ip_error:
-                                logger.error(f"Failed to update IP for device {device.id}: {ip_error}")
+                        db.session.add(DeviceIpHistory(device_id=device.id, old_ip_address=old_ip, new_ip_address=ip,
+                                                       change_source='network_scanner',
+                                                       notes='DHCP IP address change detected during scan'))
+                        device.ip_address = ip
+                        ip_changed = True
 
             # Randomized (locally administered) MACs rotate: the same phone or laptop comes
             # back as an unknown MAC. Before treating it as new, resolve its name once and
@@ -898,7 +864,7 @@ class NetworkScanner:
 
         except Exception as e:
             logger.error(f"Error processing device {device_info.get('ip')} (MAC: {device_info.get('mac')}): {e}")
-            db.session.rollback()
+            raise
 
     def _notify_scan_results(self, total_devices):
         """Record a new_device alert per device first seen in this scan, and announce the scan.
@@ -950,7 +916,6 @@ class NetworkScanner:
             logger.error(f"SCANNER STARTUP ERROR: {e}")
             import traceback
             logger.error(f"SCANNER TRACEBACK: {traceback.format_exc()}")
-            return
 
         # Continue scanning at adaptive intervals
         from core.health import record_heartbeat

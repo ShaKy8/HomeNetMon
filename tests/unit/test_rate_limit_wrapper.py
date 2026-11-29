@@ -96,11 +96,11 @@ def test_every_unsafe_api_route_has_a_rate_limit_tier(app):
     assert missing == []
 
 
-def test_scan_now_is_on_the_critical_tier(app, client, monkeypatch):
+def test_scan_now_is_on_the_critical_tier(app, client):
     # "Already scanning" makes the view answer 409 without starting a scan thread.
-    monkeypatch.setattr(app._scanner, 'scan_in_progress', True, raising=False)
     token = _token(client)
-    codes = [client.post('/api/devices/scan-now', json={}, headers={'X-CSRF-Token': token},
-                         environ_base={'REMOTE_ADDR': '10.88.88.88'}).status_code for _ in range(2)]
+    with app._scanner._scan_lock:
+        codes = [client.post('/api/devices/scan-now', json={}, headers={'X-CSRF-Token': token},
+                             environ_base={'REMOTE_ADDR': '10.88.88.88'}).status_code for _ in range(2)]
     assert codes == [409, 429]
     assert getattr(app.view_functions['devices.scan_network'], '_rate_limit_tier', None) == 'critical'

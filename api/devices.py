@@ -877,102 +877,19 @@ def ping_single_device(device_id):
 @handle_errors()
 def scan_network():
     """Trigger a manual network scan with progress updates"""
-    import threading
     from core.error_handler import ExternalServiceError
 
     logger.info(f"Network scan triggered via {request.method} {request.path}")
-
-    # Get scanner instance from app
-    scanner = current_app._scanner if hasattr(current_app, '_scanner') else None
-
+    scanner = getattr(current_app, '_scanner', None)
     if not scanner:
         raise ExternalServiceError('Network scanner', 'Scanner not available')
 
-    # Check if a scan is already in progress
-    if hasattr(scanner, 'scan_in_progress') and scanner.scan_in_progress:
+    if not scanner.scan_network(background=True):
         return jsonify({
             'success': False,
             'message': 'Scan already in progress',
             'scan_in_progress': True
         }), 409
-
-    # Also check the scanner's is_scanning flag
-    if hasattr(scanner, 'is_scanning') and scanner.is_scanning:
-        return jsonify({
-            'success': False,
-            'message': 'Network scan already in progress',
-            'scan_in_progress': True
-        }), 409
-
-    # Capture the app instance before starting the thread
-    app = current_app._get_current_object()
-
-    def run_scan_with_progress():
-        scan_timeout = None
-        try:
-            # Use the application context in the thread
-            with app.app_context():
-                # Set scan in progress flags
-                scanner.scan_in_progress = True
-
-                # Add scan timeout protection (5 minutes max)
-                def scan_timeout_handler():
-                    logger.error("Scan timeout - forcing cleanup after 5 minutes")
-                    scanner.scan_in_progress = False
-                    scanner.is_scanning = False
-                    if hasattr(app, 'socketio'):
-                        app.socketio.emit('scan_error', {
-                            'timestamp': datetime.utcnow().isoformat() + 'Z',
-                            'error': 'Scan timed out after 5 minutes'
-                        }, namespace='/', broadcast=True)
-
-                scan_timeout = threading.Timer(300.0, scan_timeout_handler)
-                scan_timeout.start()
-
-                # Emit WebSocket event for scan start
-                if hasattr(app, 'socketio'):
-                    app.socketio.emit('scan_started', {
-                        'timestamp': datetime.utcnow().isoformat() + 'Z',
-                        'message': 'Network scan initiated'
-                    }, namespace='/', broadcast=True)
-
-                # Run the actual scan
-                result = scanner.scan_network()
-
-                # Cancel timeout since scan completed successfully
-                if scan_timeout:
-                    scan_timeout.cancel()
-
-                # Emit WebSocket event for scan complete
-                if hasattr(app, 'socketio'):
-                    app.socketio.emit('scan_completed', {
-                        'timestamp': datetime.utcnow().isoformat() + 'Z',
-                        'devices_found': result if isinstance(result, int) else 0,
-                        'message': 'Network scan completed successfully'
-                    }, namespace='/', broadcast=True)
-
-        except Exception as e:
-            logger.error(f"Error during manual scan: {e}")
-            if scan_timeout:
-                scan_timeout.cancel()
-            if hasattr(app, 'socketio'):
-                app.socketio.emit('scan_error', {
-                    'timestamp': datetime.utcnow().isoformat() + 'Z',
-                    'error': str(e)
-                }, namespace='/', broadcast=True)
-        finally:
-            # Always clear scan in progress flags
-            scanner.scan_in_progress = False
-            if hasattr(scanner, 'is_scanning'):
-                scanner.is_scanning = False
-
-    # Start scan in background thread
-    scan_thread = threading.Thread(
-        target=run_scan_with_progress,
-        name='ManualNetworkScan'
-    )
-    scan_thread.daemon = True
-    scan_thread.start()
 
     return jsonify({
         'success': True,
@@ -1027,14 +944,7 @@ def get_scan_status():
             'message': 'Scanner not available'
         }), 200
 
-    # Check if scan is in progress
-    scan_in_progress = False
-    if hasattr(scanner, 'scan_in_progress') and scanner.scan_in_progress:
-        scan_in_progress = True
-    elif hasattr(scanner, 'is_scanning') and scanner.is_scanning:
-        scan_in_progress = True
-
     return jsonify({
-        'scan_in_progress': scan_in_progress,
+        'scan_in_progress': scanner.is_scanning,
         'timestamp': datetime.utcnow().isoformat() + 'Z'
     }), 200

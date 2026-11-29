@@ -96,26 +96,23 @@ function initializeSocket() {
     });
 
     // Scan progress events
-    socket.on('scan_started', function(data) {
-        showScanProgress();
+    socket.on('scan_started', function() {
+        if (!scanTimer) showScanProgress();
         showNotification('Network scan started', 'info');
     });
 
     socket.on('scan_progress', function(data) {
+        if (data.progress >= 100) {
+            completeScanProgress(data.devices_found || 0, data.new_devices || 0);
+            return;
+        }
 
         // Update real progress if available
-        if (data.progress !== undefined && window.updateRealScanProgress) {
-            window.updateRealScanProgress(data.progress);
-
-            // Immediately update UI with real progress
+        if (data.progress !== undefined) {
+            window.updateRealScanProgress?.(data.progress);
             scanProgressValue = data.progress;
             document.getElementById('scan-progress-bar').style.width = data.progress + '%';
             document.getElementById('scan-progress-percentage').textContent = Math.floor(data.progress) + '%';
-
-            // If we hit 100%, complete the scan
-            if (data.progress >= 100) {
-                completeScanProgress(data.devices_found || 0, data.new_devices || 0);
-            }
         }
 
         if (data.phase) {
@@ -135,7 +132,6 @@ function initializeSocket() {
 
     socket.on('scan_completed', function(data) {
         const devicesFound = data.devices_found || 0;
-        completeScanProgress(devicesFound, 0);
         showNotification(`Scan completed: ${devicesFound} devices found`, 'success');
     });
 
@@ -759,6 +755,7 @@ async function refreshAllDevices() {
 // Scan progress management
 let scanStartTime = null;
 let scanTimer = null;
+let scanHideTimer = null;
 let scanProgressValue = 0;
 
 async function scanNetwork() {
@@ -768,6 +765,13 @@ async function scanNetwork() {
     if (btn.disabled || window.scanProgressInterval) {
         return;
     }
+
+    // Socket events can finish a short scan before the POST response arrives.
+    showScanStatus();
+    showScanProgress();
+    btn.innerHTML = '<i class="bi bi-radar spinning"></i> Scanning...';
+    btn.disabled = true;
+    startProgressSimulation();
 
     try {
         // csrf-handler.js adds X-CSRF-Token to every unsafe fetch
@@ -779,31 +783,14 @@ async function scanNetwork() {
 
         const data = await response.json();
 
-        if (response.ok && data.success) {
-            // Show scan status indicator
-            showScanStatus();
-
-            // Start progress indicator
-            showScanProgress();
-
-            // Update button state
-            btn.innerHTML = '<i class="bi bi-radar spinning"></i> Scanning...';
-            btn.disabled = true;
-
-            // Start progress simulation
-            startProgressSimulation(data.estimated_duration || 120);
-
-            // Show notification
-            showNotification('Network scan initiated', 'info');
-        } else if (response.status === 409) {
-            // Show scan status indicator since scan is already running
-            showScanStatus();
+        if (response.status === 409) {
             showNotification('Scan already in progress', 'warning');
-        } else {
+        } else if (!response.ok || !data.success) {
             throw new Error(data.error || 'Failed to start scan');
         }
     } catch (error) {
         showNotification(`Scan failed: ${error.message}`, 'error');
+        closeScanProgress();
         hideScanStatus();
         btn.innerHTML = '<i class="bi bi-radar"></i> Scan Network';
         btn.disabled = false;
@@ -811,6 +798,7 @@ async function scanNetwork() {
 }
 
 function showScanProgress() {
+    clearTimeout(scanHideTimer);
     const container = document.getElementById('scan-progress-container');
     container.classList.remove('hidden');
 
@@ -830,7 +818,7 @@ function showScanProgress() {
     scanTimer = setInterval(updateScanDuration, 1000);
 }
 
-function startProgressSimulation(estimatedDuration) {
+function startProgressSimulation() {
     const phases = [
         { at: 10, text: 'Checking network configuration...' },
         { at: 20, text: 'Scanning ARP table...' },
@@ -909,20 +897,18 @@ function formatTime(seconds) {
 function closeScanProgress() {
     const container = document.getElementById('scan-progress-container');
     container.classList.add('hidden');
+    clearScanTimers();
+}
 
-    // Clear timers
-    if (scanTimer) {
-        clearInterval(scanTimer);
-        scanTimer = null;
-    }
-    if (window.scanProgressInterval) {
-        clearInterval(window.scanProgressInterval);
-        window.scanProgressInterval = null;
-    }
-    if (window.scanTimeout) {
-        clearTimeout(window.scanTimeout);
-        window.scanTimeout = null;
-    }
+function clearScanTimers() {
+    clearInterval(scanTimer);
+    clearInterval(window.scanProgressInterval);
+    clearTimeout(window.scanTimeout);
+    clearTimeout(scanHideTimer);
+    scanTimer = null;
+    window.scanProgressInterval = null;
+    window.scanTimeout = null;
+    scanHideTimer = null;
 }
 
 function completeScanProgress(devicesFound = 0, newDevices = 0) {
@@ -943,16 +929,8 @@ function completeScanProgress(devicesFound = 0, newDevices = 0) {
     btn.innerHTML = '<i class="bi bi-radar"></i> Scan Network';
     btn.disabled = false;
 
-    // Clear progress interval
-    if (window.scanProgressInterval) {
-        clearInterval(window.scanProgressInterval);
-        window.scanProgressInterval = null;
-    }
-
-    // Auto-hide after 5 seconds
-    setTimeout(() => {
-        closeScanProgress();
-    }, 5000);
+    clearScanTimers();
+    scanHideTimer = setTimeout(closeScanProgress, 5000);
 
     // Reload devices
     loadDevices();

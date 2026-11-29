@@ -7,10 +7,11 @@ gate; the previous api/integration suites targeted routes that never existed.
 """
 
 from datetime import datetime, timedelta
+from threading import Event, current_thread
 
 import pytest
 
-from models import Alert, Configuration, Device, MonitoringData, db
+from models import Alert, Configuration, Device, DeviceIpHistory, MonitoringData, db
 
 
 def _token(client):
@@ -78,6 +79,67 @@ class TestDevices:
         assert r.status_code == 200
         assert db.session.get(Device, device.id).is_monitored is False
         assert client.get('/api/devices/scan-status').get_json()['scan_in_progress'] in (True, False)
+
+    @pytest.mark.parametrize('fail_second_device', [False, True])
+    def test_manual_scan_events_and_transaction(self, app, client, db_session, monkeypatch, fail_second_device):
+        scanner = app._scanner
+        scanning = Event()
+        finish_scan = Event()
+        worker = None
+        old_ip, new_ip, second_ip = '192.168.1.21', '192.168.1.22', '192.168.1.23'
+        mac = '00:11:22:33:44:21'
+        existing = Device(ip_address=old_ip, mac_address=mac, hostname='known', vendor='test', device_type='computer')
+        db_session.add(existing)
+        db_session.commit()
+        notifications = []
+
+        def fake_sweep(network_range):
+            nonlocal worker
+            worker = current_thread()
+            scanning.set()
+            assert finish_scan.wait(5)
+            return [{'ip': new_ip, 'mac': mac}, {'ip': second_ip, 'hostname': 'new'}]
+
+        def fake_identity(ip, mac):
+            if fail_second_device and ip == second_ip:
+                raise RuntimeError('second device failed')
+            return {'hostname': None, 'services': []}
+
+        monkeypatch.setattr(scanner, 'get_arp_table', list)
+        monkeypatch.setattr(scanner, 'nmap_scan', fake_sweep)
+        monkeypatch.setattr(scanner, 'enrich_identity', fake_identity)
+        monkeypatch.setattr(scanner, '_notify_scan_results', notifications.append)
+        socket = app.socketio.test_client(app)
+        try:
+            response = client.post('/api/devices/scan-now', json={}, headers=_hdr(client))
+            assert response.status_code == 200
+            assert scanning.wait(5)
+            assert client.get('/api/devices/scan-status').get_json()['scan_in_progress'] is True
+            assert client.post('/api/devices/scan-now', json={}, headers=_hdr(client)).status_code == 409
+            assert scanner.scan_network() is False
+        finally:
+            finish_scan.set()
+            if worker is not None:
+                worker.join(5)
+            received = socket.get_received()
+            socket.disconnect()
+
+        assert client.get('/api/devices/scan-status').get_json()['scan_in_progress'] is False
+        assert any(e['name'] == 'scan_started' for e in received)
+        completed = [e['args'][0] for e in received if e['name'] == 'scan_completed']
+        errors = [e for e in received if e['name'] == 'scan_error']
+        db_session.expire_all()
+        if fail_second_device:
+            assert len(errors) == 1 and not completed and not notifications
+            assert existing.ip_address == old_ip
+            assert DeviceIpHistory.query.count() == 0
+            assert not Device.query.filter_by(ip_address=second_ip).first()
+        else:
+            assert not errors and len(completed) == 1
+            assert completed[0]['devices_found'] == 2 and notifications == [2]
+            assert existing.ip_address == new_ip
+            assert DeviceIpHistory.query.one().old_ip_address == old_ip
+            assert Device.query.filter_by(ip_address=second_ip).one().hostname == 'new'
 
 
 class TestMonitoring:
