@@ -47,16 +47,19 @@ count, and the header indicates whether live updates are connected.
 - The header shows the latest known state, identity and last seen. **Recent activity** combines alerts
   with IP address changes and links to exact alerts. Expand **Device information** for MAC, tags,
   room, mDNS services, notes and other inventory fields.
-- The response and performance panes share matching time selections. Performance also has a
-  30-day view. The availability ring always shows the last 24 hours. Empty samples are labeled.
+- **Ping history** uses one range from one hour through 30 days. Its summary and chart show the median and
+  95th percentile of successful replies. The aligned check strip distinguishes replies, misses, and periods
+  with no checks. Expand the measurements for exact counts and times or download the selected window as CSV.
+  The device's current status uses the latest recorded presence, including confirmed neighbor-table evidence.
+- Expand **Collector health** to see the latest measured health score and when it was calculated.
 - **Device Control** offers Ping, Wake on LAN, Port scan, Discover info and Traceroute. Results stay
   on the page until the next action or navigation. **Edit** holds device metadata, monitoring and
-  the alert-when-down preference. Delete is in **More**. Recent monitoring data has an export.
+  the alert-when-down preference. Delete is in **More**.
 - **Edit** also sets **Importance**, **May sleep**, and **Maintenance until**. Automatic importance
   uses the device's type and identity. An essential device expected online contributes to the critical
   device count. Sleep or active maintenance pauses availability and ping-performance alerts for that
   device while checks continue. Maintenance starts immediately and expires within seven days.
-- Open ports observed by the security scanner and recent monitoring samples appear below the charts.
+- Open ports observed by the security scanner appear below the charts.
 
 ## Alerts (`/alerts`)
 

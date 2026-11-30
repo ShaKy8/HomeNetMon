@@ -585,6 +585,95 @@ class TestSystemAnalyticsPerformance:
         assert response.status_code == 400
         assert response.get_json()['details']['field'] == 'hours'
 
+    def test_device_ping_history_covers_full_window_and_pins_csv(self, client, db_session, monkeypatch):
+        device = Device(ip_address='192.168.1.21', hostname='router')
+        db_session.add(device)
+        db_session.flush()
+        now = datetime(2025, 5, 8, 12, 7)
+        cutoff = now - timedelta(days=7)
+
+        class FixedClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now.replace(tzinfo=tz)
+
+        monkeypatch.setattr('api.performance.datetime', FixedClock)
+        monkeypatch.setattr('api.devices.datetime', FixedClock)
+        db_session.add_all(
+            MonitoringData(device_id=device.id, timestamp=cutoff + timedelta(minutes=10 * index), response_time=0.24)
+            for index in range(600)
+        )
+        db_session.add_all([
+            MonitoringData(device_id=device.id, timestamp=cutoff - timedelta(microseconds=1), response_time=100),
+            MonitoringData(device_id=device.id, timestamp=now - timedelta(hours=2), response_time=None),
+            MonitoringData(device_id=device.id, timestamp=now - timedelta(minutes=1), response_time=0.18),
+            MonitoringData(device_id=device.id, timestamp=now, response_time=0.48),
+            MonitoringData(device_id=device.id, timestamp=now + timedelta(microseconds=1), response_time=100),
+        ])
+        db_session.commit()
+
+        response = client.get(f'/api/performance/device/{device.id}/ping-history?hours=168')
+        assert response.status_code == 200
+        report = response.get_json()
+        assert (report['hours'], report['bucket_minutes'], len(report['buckets'])) == (168, 60, 169)
+        assert report['since'] == '2025-05-01T12:07:00Z' and report['through'] == '2025-05-08T12:07:00Z'
+        assert report['summary'] == {'samples': 603, 'misses': 1, 'median_ms': 0.24, 'p95_ms': 0.24, 'peak_ms': 0.48}
+        assert report['buckets'][0]['samples'] == 6
+        assert report['buckets'][-3] == {
+            'at': '2025-05-08T10:00:00Z', 'samples': 1, 'misses': 1,
+            'median_ms': None, 'p95_ms': None, 'peak_ms': None,
+        }
+        assert report['buckets'][-2] == {
+            'at': '2025-05-08T11:00:00Z', 'samples': 0, 'misses': 0,
+            'median_ms': None, 'p95_ms': None, 'peak_ms': None,
+        }
+        assert report['buckets'][-1] == {
+            'at': '2025-05-08T12:00:00Z', 'samples': 2, 'misses': 0, 'median_ms': 0.33, 'p95_ms': 0.48, 'peak_ms': 0.48,
+        }
+
+        path = f'/api/devices/{device.id}/history.csv'
+        export = client.get(path, query_string={'hours': 168, 'through': report['through']})
+        assert export.status_code == 200
+        assert export.headers['Content-Disposition'].endswith('_168h.csv"')
+        rows = list(csv.DictReader(io.StringIO(export.get_data(as_text=True))))
+        assert len(rows) == report['summary']['samples']
+        assert sum(row['success'] == '0' for row in rows) == report['summary']['misses']
+        assert rows[0]['timestamp_utc'] + 'Z' == report['since']
+        assert rows[-1]['timestamp_utc'] + 'Z' == report['through']
+        limited = client.get(path, query_string={'hours': 168, 'through': report['through'], 'limit': 2})
+        assert limited.headers['X-Row-Count'] == '2'
+        legacy = client.get(path, query_string={'days': 8, 'limit': 1})
+        assert legacy.headers['Content-Disposition'].endswith('_8d.csv"')
+        assert legacy.headers['X-Row-Count'] == '1'
+
+    def test_device_ping_history_windows_and_empty_state(self, client, db_session):
+        device = Device(ip_address='192.168.1.21')
+        db_session.add(device)
+        db_session.commit()
+        path = f'/api/performance/device/{device.id}/ping-history'
+        assert client.get(path).get_json()['hours'] == 24
+        for hours, minutes in [(1, 10), (6, 15), (24, 15), (168, 60), (720, 360)]:
+            report = client.get(path, query_string={'hours': hours}).get_json()
+            assert (report['hours'], report['bucket_minutes']) == (hours, minutes)
+            starts = [datetime.fromisoformat(point['at']) for point in report['buckets']]
+            assert all(current - previous == timedelta(minutes=minutes) for previous, current in zip(starts, starts[1:]))
+            assert all(point['samples'] == point['misses'] == 0 and point['median_ms'] is None
+                       for point in report['buckets'])
+        assert client.get(path + '?hours=48').status_code == 400
+        assert client.get('/api/performance/device/999999/ping-history').status_code == 404
+
+    @pytest.mark.parametrize('query,field', [
+        ({'hours': 999}, 'hours'),
+        ({'through': '2025-05-08T12:07:00Z'}, 'hours'),
+        ({'hours': 24, 'through': '2025-05-08T12:07:00'}, 'through'),
+        ({'hours': 24, 'through': '9999-12-31T23:59:59Z'}, 'through'),
+        ({'hours': 24, 'through': '0001-01-01T00:00:00Z'}, 'through'),
+    ])
+    def test_device_ping_history_csv_validates_window(self, client, device, query, field):
+        response = client.get(f'/api/devices/{device.id}/history.csv', query_string=query)
+        assert response.status_code == 400
+        assert response.get_json()['details']['field'] == field
+
     def test_performance_routes(self, client, device):
         assert 'window' in client.get(f'/api/performance/device/{device.id}').get_json()
         assert 'timeline' in client.get(f'/api/performance/device/{device.id}/timeline?granularity=day').get_json()

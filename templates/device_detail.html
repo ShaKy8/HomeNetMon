@@ -21,53 +21,6 @@
     border: 1px solid rgba(0, 0, 0, 0.1);
 }
 
-.device-info-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
-    gap: 1.5rem;
-    margin-bottom: 2rem;
-}
-
-.info-card {
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 16px;
-    padding: 1.5rem;
-    backdrop-filter: blur(20px);
-    transition: all 0.3s ease;
-}
-:where([data-bs-theme="light"]) .info-card {
-    background-color: rgba(255, 255, 255, 0.8);
-    border: 1px solid rgba(0, 0, 0, 0.1);
-}
-
-.info-card:hover {
-    transform: translateY(-2px);
-    border-color: rgba(255, 255, 255, 0.2);
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
-}
-:where([data-bs-theme="light"]) .info-card:hover {
-    border-color: rgba(0, 0, 0, 0.2);
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
-}
-
-.info-card h6 {
-    opacity: 0.7;
-    font-size: 0.85rem;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    margin-bottom: 0.5rem;
-}
-
-.info-card .value {
-    font-size: 1.25rem;
-    font-weight: 500;
-    color: #ffffff;
-}
-:where([data-bs-theme="light"]) .info-card .value {
-    color: #1e293b;
-}
-
 .status-indicator {
     display: inline-flex;
     align-items: center;
@@ -96,74 +49,33 @@
     color: #dc2626;
 }
 
-.chart-card {
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 16px;
-    backdrop-filter: blur(20px);
-    margin-bottom: 2rem;
+/* Chart.js sizes a responsive canvas against its own fixed-height parent. */
+.chart-canvas-box { position: relative; height: clamp(10rem, 26vw, 13rem); }
+.ping-history-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.ping-history-controls .form-select { width: auto; min-height: 44px; }
+.ping-history-controls a, .device-workspace summary { min-height: 44px; line-height: 1.3; }
+.ping-history-controls a { display: inline-flex; align-items: center; gap: .35rem; }
+.ping-history-controls a[hidden] { display: none; }
+.device-workspace summary { align-content: center; width: fit-content; cursor: pointer; }
+.ping-history-metrics { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; margin-bottom: .5rem; }
+.ping-history-metrics dt { font-size: .85rem; color: var(--muted-ink); }
+.ping-history-metrics dd { margin: 0; font-size: 1.15rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.ping-history-meta { color: var(--muted-ink); }
+.ping-history-legend { display: flex; flex-wrap: wrap; gap: .25rem .85rem; }
+.ping-history-legend > span { display: inline-flex; align-items: center; gap: .3rem; }
+.ping-history-swatch { display: inline-block; width: .85rem; height: .5rem; border-radius: .125rem; }
+.ping-history-swatch.median { height: 0; border-top: 2px solid var(--focus); }
+.ping-history-swatch.p95 { height: 0; border-top: 2px dashed var(--attention); }
+.ping-history-strip { display: flex; height: .65rem; margin-bottom: .35rem; }
+.ping-history-strip > span { flex: 1; min-width: 0; }
+#device-ping-history [data-state="reply"] { background-color: var(--good); }
+#device-ping-history [data-state="missed"] { background-color: var(--attention); }
+#device-ping-history [data-state="gap"] { background-color: var(--line); }
+#device-ping-history [data-state="mixed"] {
+    background: linear-gradient(90deg, var(--good) var(--reply-share), var(--attention) var(--reply-share));
 }
-:where([data-bs-theme="light"]) .chart-card {
-    background-color: rgba(255, 255, 255, 0.8);
-    border: 1px solid rgba(0, 0, 0, 0.1);
-}
-
-.chart-header {
-    padding: 1.5rem;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    /* Four 44 px range buttons do not fit beside the title on a phone: they move to a row of their own */
-    flex-wrap: wrap;
-    gap: 0.75rem;
-}
-:where([data-bs-theme="light"]) .chart-header {
-    border-bottom: 1px solid rgba(0, 0, 0, 0.1);
-}
-
-.chart-body {
-    padding: 1.5rem;
-}
-
-/* Chart.js sizes a responsive canvas to its parent: a canvas with siblings needs a box of its own, or it grows on every resize */
-.chart-canvas-box {
-    position: relative;
-    height: 220px;
-}
-
-.time-period-buttons {
-    display: flex;
-    gap: 0.5rem;
-}
-
-.time-period-btn {
-    padding: 0.5rem 1rem;
-    background: rgba(255, 255, 255, 0.1);
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    border-radius: 8px;
-    color: white;
-    font-size: 0.875rem;
-    cursor: pointer;
-    transition: all 0.3s ease;
-}
-:where([data-bs-theme="light"]) .time-period-btn {
-    background-color: rgba(255, 255, 255, 0.8);
-    border: 1px solid rgba(0, 0, 0, 0.2);
-    color: #1e293b;
-}
-
-.time-period-btn:hover {
-    background: rgba(255, 255, 255, 0.15);
-}
-:where([data-bs-theme="light"]) .time-period-btn:hover {
-    background-color: rgba(0, 0, 0, 0.1);
-}
-
-.time-period-btn.active {
-    background: rgba(59, 130, 246, 0.3);
-    border-color: rgba(59, 130, 246, 0.5);
-}
+#ping-history-measurements table { font-variant-numeric: tabular-nums; }
+#ping-history-measurements th[scope="row"] { font-weight: 400; white-space: nowrap; }
 
 .device-actions {
     display: flex;
@@ -197,17 +109,6 @@
 }
 :where([data-bs-theme="light"]) .breadcrumb-item.active {
     color: rgba(0, 0, 0, 0.6);
-}
-
-.monitoring-table {
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 16px;
-    backdrop-filter: blur(20px);
-}
-:where([data-bs-theme="light"]) .monitoring-table {
-    background-color: rgba(255, 255, 255, 0.8);
-    border: 1px solid rgba(0, 0, 0, 0.1);
 }
 
 .table-dark {
@@ -249,7 +150,6 @@
     gap: .5rem .75rem; margin: .75rem 0 0; overflow-wrap: anywhere;
 }
 .device-facts dd { margin: 0; color: var(--muted-ink); }
-.device-actions { flex-wrap: wrap; }
 </style>
 {% endblock %}
 
@@ -301,6 +201,61 @@
     </div>
 </div>
 
+<section class="device-workspace mb-4" id="device-ping-history" aria-labelledby="device-ping-history-title">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+        <h2 class="h5 mb-0" id="device-ping-history-title">Ping history</h2>
+        <div class="ping-history-controls">
+            <label class="visually-hidden" for="ping-history-range">Ping history range</label>
+            <select class="form-select form-select-sm" id="ping-history-range">
+                <option value="1">Last hour</option>
+                <option value="6">Last 6 hours</option>
+                <option value="24" selected>Last 24 hours</option>
+                <option value="168">Last 7 days</option>
+                <option value="720">Last 30 days</option>
+            </select>
+            <a class="btn-modern btn-secondary" id="ping-history-csv" hidden><i class="bi bi-download" aria-hidden="true"></i> Export CSV</a>
+        </div>
+    </div>
+    <p class="small ping-history-meta mb-0" id="ping-history-status" role="status">Loading ping history…</p>
+    <div id="ping-history-results" hidden>
+        <dl class="ping-history-metrics">
+            <div><dt>Replies</dt><dd id="ping-history-summary"></dd></div>
+            <div><dt>Median</dt><dd id="ping-history-median"></dd></div>
+            <div><dt>95th percentile</dt><dd id="ping-history-p95"></dd></div>
+        </dl>
+        <p class="small ping-history-meta mb-2" id="ping-history-window"></p>
+        <div id="ping-history-latency" hidden>
+            <div class="ping-history-legend small ping-history-meta" aria-hidden="true">
+                <span><i class="ping-history-swatch median"></i> Median</span>
+                <span><i class="ping-history-swatch p95"></i> 95th percentile</span>
+            </div>
+            <div class="chart-canvas-box">
+                <canvas id="ping-history-chart" role="img" aria-label="Ping latency by time bucket. Values are available in the measurements table."></canvas>
+            </div>
+        </div>
+        <p class="small ping-history-meta mb-2" id="ping-history-no-latency" hidden></p>
+        <div class="ping-history-strip" id="ping-history-availability" aria-hidden="true"></div>
+        <div class="ping-history-legend small ping-history-meta mb-1" aria-hidden="true">
+            <span><i class="ping-history-swatch" data-state="reply"></i> Reply</span>
+            <span><i class="ping-history-swatch" data-state="missed"></i> Missed check</span>
+            <span><i class="ping-history-swatch" data-state="gap"></i> No checks</span>
+        </div>
+        <details id="ping-history-measurements">
+            <summary>Ping measurements</summary>
+            <div class="table-responsive" tabindex="0" role="region" aria-label="Ping measurements table">
+                <table class="table table-sm mb-0">
+                    <caption class="visually-hidden">Ping measurements by UTC time bucket</caption>
+                    <thead><tr>
+                        <th scope="col">Bucket start (UTC)</th><th scope="col">Replies</th><th scope="col">Missed</th>
+                        <th scope="col">Median</th><th scope="col">95th percentile</th><th scope="col">Slowest</th>
+                    </tr></thead>
+                    <tbody id="ping-history-rows"></tbody>
+                </table>
+            </div>
+        </details>
+    </div>
+</section>
+
 <section class="device-workspace mb-4" aria-labelledby="device-activity-title">
     <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
         <h2 class="h5 mb-0" id="device-activity-title">Recent activity</h2>
@@ -313,119 +268,18 @@
     <p class="mb-0" id="device-diagnostic-message"></p>
 </section>
 
-<!-- Charts Row -->
-<div class="row">
-    <div class="col-lg-8 mb-4">
-        <div class="chart-card">
-            <div class="chart-header">
-                <h3><i class="bi bi-graph-up"></i> Response Time</h3>
-                <div class="time-period-buttons">
-                    <button class="time-period-btn" data-period="1">1H</button>
-                    <button class="time-period-btn" data-period="6">6H</button>
-                    <button class="time-period-btn active" data-period="24">24H</button>
-                    <button class="time-period-btn" data-period="168">7D</button>
-                </div>
-            </div>
-            <div class="chart-body">
-                <p class="small text-muted mb-2" id="response-sample-summary">Loading ping samples…</p>
-                <canvas id="responseTimeChart" height="300" aria-label="Response time over the selected window"></canvas>
-            </div>
-        </div>
-    </div>
-
-    <div class="col-lg-4 mb-4">
-        <div class="chart-card">
-            <div class="chart-header">
-                <h3><i class="bi bi-pie-chart"></i> Availability · last 24 hours</h3>
-            </div>
-            <div class="chart-body">
-                <p class="small text-muted mb-2" id="uptime-sample-summary">Loading availability…</p>
-                <canvas id="uptimeChart" height="300" aria-label="Availability over the last 24 hours"></canvas>
-            </div>
-        </div>
-    </div>
-</div>
-
-<!-- Performance (collector scores + ping percentiles) -->
-<div class="row">
-    <div class="col-12 mb-4">
-        <div class="chart-card">
-            <div class="chart-header">
-                <h3><i class="bi bi-speedometer2"></i> Performance</h3>
-                <div class="time-period-buttons" id="perf-range">
-                    <button class="time-period-btn perf-range-btn active" data-hours="24">24H</button>
-                    <button class="time-period-btn perf-range-btn" data-hours="168">7D</button>
-                    <button class="time-period-btn perf-range-btn" data-hours="720">30D</button>
-                </div>
-            </div>
-            <div class="chart-body">
-                <p class="small text-muted" id="device-performance-window">Showing the last 24 hours</p>
-                <div class="row text-center mb-3" id="perf-tiles"><div class="col text-muted">Loading…</div></div>
-                <div class="chart-canvas-box">
-                    <canvas id="performanceChart" height="220" aria-label="Health score and response time over time"></canvas>
-                </div>
-            </div>
-        </div>
-    </div>
-</div>
-
-<!-- Statistics and Alerts -->
-<div class="row">
-    <div class="col-lg-6 mb-4">
-        <div class="modern-card">
-            <div class="card-header">
-                <h3><i class="bi bi-bar-chart"></i> Statistics</h3>
-            </div>
-            <div class="card-body">
-                <div id="device-statistics">
-                    <!-- Statistics will be loaded here -->
-                </div>
-            </div>
-        </div>
-    </div>
-
-    <div class="col-lg-6 mb-4">
-        <details class="device-workspace">
-            <summary>Device information</summary>
-            <dl class="device-facts" id="device-info"></dl>
-        </details>
-    </div>
-</div>
-
-<!-- Recent Monitoring Data -->
-<div class="monitoring-table">
-    <div class="card mb-4">
-        <div class="card-header">
-            <h3><i class="bi bi-door-open"></i> Open Ports (last 30 days)</h3>
-        </div>
-        <div class="card-body">
-            <div id="device-ports" class="text-muted">Loading...</div>
-        </div>
-    </div>
-
-    <div class="card-header">
-        <h3><i class="bi bi-table"></i> Recent Monitoring Data</h3>
-        <button class="btn-modern btn-secondary" id="export-data-btn">
-            <i class="bi bi-download"></i> Export
-        </button>
-    </div>
-    <div class="card-body">
-        <div class="table-responsive">
-            <table class="table table-dark table-hover">
-                <thead>
-                    <tr>
-                        <th>Timestamp</th>
-                        <th>Response Time</th>
-                        <th>Status</th>
-                    </tr>
-                </thead>
-                <tbody id="monitoring-data-table">
-                    <!-- Data will be loaded here -->
-                </tbody>
-            </table>
-        </div>
-    </div>
-</div>
+<details class="device-workspace mb-4" id="device-performance-evidence">
+    <summary>Collector health</summary>
+    <p class="small ping-history-meta mb-0" id="device-performance-score">Loading collector health…</p>
+</details>
+<details class="device-workspace mb-4">
+    <summary>Device information</summary>
+    <dl class="device-facts" id="device-info"></dl>
+</details>
+<section class="device-workspace mb-4" aria-labelledby="device-ports-title">
+    <h2 class="h5 mb-2" id="device-ports-title">Open ports (last 30 days)</h2>
+    <div id="device-ports" class="text-muted">Loading...</div>
+</section>
 
 <!-- Edit Device Modal -->
 <div class="modal fade" id="editDeviceModal" tabindex="-1">
@@ -531,8 +385,10 @@
 {% block extra_js %}
 <script>
 let deviceId = null;
-let responseTimeChart = null;
-let uptimeChart = null;
+let currentDevice = null;
+let deviceDataVersion = 0;
+let liveReloadTimer = null;
+let pingRefreshScheduled = false;
 
 document.addEventListener('DOMContentLoaded', function() {
     const alertQuery = new URLSearchParams(window.location.search).get('from_alerts');
@@ -542,29 +398,36 @@ document.addEventListener('DOMContentLoaded', function() {
         back.classList.remove('hidden');
     }
 
-    // Get device ID from URL
-    const urlParts = window.location.pathname.split('/');
-    deviceId = urlParts[urlParts.length - 1];
-
-    if (deviceId) {
-        initializeCharts();
-        setupEventListeners();
-        loadDeviceData();
-        loadIpHistory();
-        loadPerformance(24);
-
-        // Live updates for this device (device_status / alerts rooms), with a slow fallback poll
-        subscribeToLiveUpdates();
-        setInterval(loadDeviceData, 300000);
-    }
+    deviceId = window.location.pathname.split('/').pop();
+    if (!deviceId) return;
+    setupEventListeners();
+    refreshDevicePage();
+    loadIpHistory();
+    subscribeToLiveUpdates();
+    setInterval(refreshDevicePage, 300000);
 });
 
-let selectedChartHours = 24;
-let liveReloadTimer = null;
-function scheduleLiveReload() {
-    clearTimeout(liveReloadTimer);
-    liveReloadTimer = setTimeout(loadDeviceData, 1500);
+function refreshDevicePage() {
+    loadDeviceData();
+    loadOpenPorts();
+    refreshPingEvidence();
 }
+
+function refreshPingEvidence() {
+    loadPingHistory();
+    if (document.getElementById('device-performance-evidence').open) loadCollectorHealth();
+}
+
+function scheduleLiveReload(refreshPings = false, delay = 1500) {
+    pingRefreshScheduled ||= refreshPings;
+    clearTimeout(liveReloadTimer);
+    liveReloadTimer = setTimeout(() => {
+        loadDeviceData();
+        if (pingRefreshScheduled) refreshPingEvidence();
+        pingRefreshScheduled = false;
+    }, delay);
+}
+
 function subscribeToLiveUpdates() {
     if (typeof window.liveSocket !== 'function') return;
     try {
@@ -573,7 +436,7 @@ function subscribeToLiveUpdates() {
         socket.on('connect', subscribe);
         if (socket.connected) subscribe();
         // deviceId is text from the URL, the events carry a number: compare both as numbers
-        socket.on('device_status_update', (data) => { if (data && Number(data.device_id) === Number(deviceId)) scheduleLiveReload(); });
+        socket.on('device_status_update', (data) => { if (data && Number(data.device_id) === Number(deviceId)) scheduleLiveReload(true); });
         socket.on('alert_update', (payload) => {
             const alert = payload && payload.alert;
             if (!alert || Number(alert.device_id) === Number(deviceId)) scheduleLiveReload();
@@ -583,68 +446,20 @@ function subscribeToLiveUpdates() {
     }
 }
 
-function loadDeviceData() {
-    apiRequest(`/api/devices/${deviceId}`)
-        .then(data => {
-            const device = data.device || data;       // API envelope: {success, device}
-            currentDevice = device;
-            updateDeviceInfo(device);
-            updateDeviceInfoCards(device);
-            updateStatistics(device);
-            updateAlerts(device);
-            updateMonitoringData(device);
-            updateCharts(device);
-        })
-        .catch(error => {
-            console.error('Error loading device data:', error);
-            showError(`Failed to load device data: ${error.message}`);
-        });
-    loadOpenPorts();
-}
-
-let currentDevice = null;
-
-function initializeCharts() {
-    if (typeof Chart === 'undefined') return;
-    const rtCanvas = document.getElementById('responseTimeChart');
-    const upCanvas = document.getElementById('uptimeChart');
-    if (rtCanvas && !responseTimeChart) {
-        responseTimeChart = new Chart(rtCanvas.getContext('2d'), {
-            type: 'line',
-            data: { labels: [], datasets: [{
-                label: 'Response time (ms)', data: [], borderColor: '#4dabf7',
-                backgroundColor: 'rgba(77, 171, 247, 0.15)', tension: 0.3, fill: true,
-                pointRadius: 0, spanGaps: false
-            }] },
-            options: {
-                responsive: true, maintainAspectRatio: false, animation: false,
-                plugins: { legend: { display: false } },
-                scales: {
-                    x: { ticks: { maxTicksLimit: 8, autoSkip: true } },
-                    y: { beginAtZero: true, title: { display: true, text: 'ms' } }
-                }
-            }
-        });
+async function loadDeviceData() {
+    const version = ++deviceDataVersion;
+    try {
+        const data = await apiRequest(`/api/devices/${deviceId}`);
+        if (version !== deviceDataVersion) return;
+        currentDevice = data.device || data;
+        updateDeviceInfo(currentDevice);
+        updateDeviceInfoCards(currentDevice);
+        updateAlerts(currentDevice);
+    } catch (error) {
+        if (version !== deviceDataVersion) return;
+        console.error('Error loading device data:', error);
+        showError(`Failed to load device data: ${error.message}`);
     }
-    if (upCanvas && !uptimeChart) {
-        uptimeChart = new Chart(upCanvas.getContext('2d'), {
-            type: 'doughnut',
-            data: { labels: ['Up', 'Down'], datasets: [{
-                data: [0, 100], backgroundColor: ['#40c057', '#fa5252'], borderWidth: 0
-            }] },
-            options: {
-                responsive: true, maintainAspectRatio: false, cutout: '70%',
-                plugins: { legend: { position: 'bottom' } }
-            }
-        });
-    }
-}
-
-function fmtMs(value) {
-    return (value === null || value === undefined) ? 'N/A' : `${Math.round(value)} ms`;
-}
-function fmtPct(value) {
-    return (value === null || value === undefined) ? 'N/A' : `${Number(value).toFixed(1)}%`;
 }
 
 function updateDeviceInfo(device) {
@@ -693,65 +508,186 @@ async function loadIpHistory() {
     }
 }
 
-let performanceChart = null;
-let perfHours = 24;
+const pingTimeFormat = new Intl.DateTimeFormat(undefined, {
+    timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
+});
+const pingNumberFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+let pingHistoryChart = null;
+let pingHistoryVersion = 0;
+let pendingPingHours = null;
+let displayedPingHours = null;
 
-function perfTile(value, label, sub) {
-    return `<div class="col-6 col-md-3"><div class="p-2"><div class="h4 mb-0">${escapeHtml(value)}</div>` +
-           `<div class="small text-muted">${escapeHtml(label)}</div>${sub ? `<div class="small text-muted">${escapeHtml(sub)}</div>` : ''}</div></div>`;
+function formatPingMs(value) {
+    return value == null ? '—' : `${pingNumberFormat.format(value)} ms`;
 }
 
-async function loadPerformance(hours) {
-    perfHours = hours || perfHours;
-    const requestedHours = perfHours;
-    document.getElementById('device-performance-window').textContent =
-        `Showing the last ${perfHours >= 168 ? `${perfHours / 24} days` : `${perfHours} hour${perfHours === 1 ? '' : 's'}`}`;
-    for (const button of document.querySelectorAll('.perf-range-btn')) {
-        button.classList.toggle('active', Number(button.dataset.hours) === perfHours);
+async function loadPingHistory() {
+    const hours = Number(document.getElementById('ping-history-range').value);
+    if (pendingPingHours === hours) return;
+    pendingPingHours = hours;
+    const version = ++pingHistoryVersion;
+    const results = document.getElementById('ping-history-results');
+    const status = document.getElementById('ping-history-status');
+    const csv = document.getElementById('ping-history-csv');
+    if (displayedPingHours !== hours) {
+        displayedPingHours = null;
+        results.hidden = true;
+        csv.hidden = true;
+        csv.removeAttribute('href');
+        status.textContent = 'Loading ping history…';
+        status.hidden = false;
     }
-    const tiles = document.getElementById('perf-tiles');
-    const canvas = document.getElementById('performanceChart');
-    tiles.textContent = 'Loading performance…';
-    canvas.hidden = true;
     try {
-        const granularity = perfHours > 168 ? 'day' : 'hour';
-        const [summary, timeline] = await Promise.all([
-            apiRequest(`/api/performance/device/${deviceId}?hours=${perfHours}`),
-            apiRequest(`/api/performance/device/${deviceId}/timeline?hours=${perfHours}&granularity=${granularity}`)
-        ]);
-        if (requestedHours !== perfHours) return;
-        const w = summary.window || {};
-        const latest = summary.latest;
-        const health = latest && latest.health_score != null ? `${Math.round(latest.health_score)}` : '—';
-        tiles.innerHTML =
-            perfTile(health, 'Health score', latest ? `${latest.grade || ''} ${latest.status || ''}`.trim() : 'no collector data yet') +
-            perfTile(w.uptime_pct != null ? `${w.uptime_pct}%` : '—', 'Availability', w.checks ? `${w.checks} checks, ${w.failed} failed` : 'no pings in window') +
-            perfTile(w.p50_ms != null ? `${w.p50_ms} ms` : '—', 'Median response', w.avg_ms != null ? `avg ${w.avg_ms} ms` : '') +
-            perfTile(w.p95_ms != null ? `${w.p95_ms} ms` : '—', '95th percentile', w.max_ms != null ? `worst ${w.max_ms} ms` : '');
-        const points = timeline.timeline || [];
-        // The buckets are whole hours or days: a year and seconds only made the rotated labels take half the box on a phone
-        const labelFormat = granularity === 'day' ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', hour: 'numeric' };
-        const labels = points.map(p => new Date(p.timestamp).toLocaleString([], labelFormat));
-        if (typeof Chart === 'undefined') return;
-        canvas.hidden = false;
-        const data = {
-            labels,
-            datasets: [
-                { label: 'Health score', data: points.map(p => p.health_score), borderColor: '#40c057', backgroundColor: 'rgba(64,192,80,0.15)', yAxisID: 'y', tension: 0.3, pointRadius: 2, spanGaps: true },
-                { label: 'Avg response (ms)', data: points.map(p => p.avg_response_time), borderColor: '#4dabf7', backgroundColor: 'rgba(77,171,247,0.15)', yAxisID: 'y1', tension: 0.3, pointRadius: 2, spanGaps: true }
-            ]
-        };
-        if (performanceChart) { performanceChart.data = data; performanceChart.update(); return; }
-        performanceChart = new Chart(canvas.getContext('2d'), {
-            type: 'line', data,
-            options: { responsive: true, maintainAspectRatio: false, animation: false,
-                scales: { y: { min: 0, max: 100, title: { display: true, text: 'health' } },
-                          y1: { position: 'right', beginAtZero: true, grid: { drawOnChartArea: false }, title: { display: true, text: 'ms' } },
-                          x: { ticks: { maxTicksLimit: 8, autoSkip: true } } } }
-        });
+        const history = await apiRequest(`/api/performance/device/${deviceId}/ping-history?hours=${hours}`);
+        if (version !== pingHistoryVersion) return;
+        results.hidden = false;
+        renderPingHistory(history);
+        displayedPingHours = hours;
+        csv.href = `/api/devices/${deviceId}/history.csv?${new URLSearchParams({ hours, through: history.through })}`;
+        csv.hidden = false;
+        status.hidden = true;
+        status.textContent = '';
     } catch (error) {
-        if (requestedHours !== perfHours) return;
-        tiles.innerHTML = `<div class="col text-danger">Performance data unavailable: ${escapeHtml(error.message)}</div>`;
+        if (version !== pingHistoryVersion) return;
+        results.hidden = displayedPingHours !== hours;
+        status.hidden = false;
+        status.textContent = results.hidden ? 'Ping history is unavailable.' :
+            'Could not refresh ping history. Showing the last loaded window.';
+    } finally {
+        if (version === pingHistoryVersion) pendingPingHours = null;
+    }
+}
+
+function renderPingHistory(history) {
+    const { summary, buckets } = history;
+    document.getElementById('ping-history-summary').textContent = summary.samples ?
+        `${summary.samples - summary.misses} of ${summary.samples} checks replied · ${summary.misses} missed` : 'No checks recorded';
+    document.getElementById('ping-history-median').textContent = formatPingMs(summary.median_ms);
+    document.getElementById('ping-history-p95').textContent = formatPingMs(summary.p95_ms);
+    document.getElementById('ping-history-window').textContent =
+        `${pingTimeFormat.format(new Date(history.since))} – ${pingTimeFormat.format(new Date(history.through))} UTC · ${history.bucket_minutes}-minute buckets`;
+
+    const strip = document.getElementById('ping-history-availability');
+    strip.replaceChildren(...buckets.map(bucket => {
+        const slot = document.createElement('span');
+        const replies = bucket.samples - bucket.misses;
+        slot.dataset.state = !bucket.samples ? 'gap' : !bucket.misses ? 'reply' : replies ? 'mixed' : 'missed';
+        slot.title = bucket.samples ? `${replies} replied · ${bucket.misses} missed` : 'No checks';
+        if (slot.dataset.state === 'mixed') {
+            slot.style.setProperty('--reply-share', `${100 * replies / bucket.samples}%`);
+        }
+        return slot;
+    }));
+
+    document.getElementById('ping-history-rows').innerHTML = buckets.map(bucket => `
+        <tr>
+            <th scope="row">${escapeHtml(pingTimeFormat.format(new Date(bucket.at)))}</th>
+            <td>${bucket.samples - bucket.misses}</td><td>${Number(bucket.misses)}</td>
+            <td>${formatPingMs(bucket.median_ms)}</td><td>${formatPingMs(bucket.p95_ms)}</td><td>${formatPingMs(bucket.peak_ms)}</td>
+        </tr>`).join('');
+
+    const latency = document.getElementById('ping-history-latency');
+    const noLatency = document.getElementById('ping-history-no-latency');
+    const canPlot = summary.median_ms != null && typeof Chart !== 'undefined';
+    const wasHidden = latency.hidden;
+    latency.hidden = !canPlot;
+    noLatency.hidden = canPlot || !summary.samples;
+    noLatency.textContent = summary.median_ms == null ? 'No timed replies in this window.' :
+        'Chart unavailable. Ping measurements are in the table below.';
+    if (canPlot) {
+        renderPingChart(history);
+        if (wasHidden) pingHistoryChart.resize();
+    } else {
+        strip.style.marginLeft = '';
+        strip.style.marginRight = '';
+    }
+}
+
+function renderPingChart(history) {
+    const labels = history.buckets.map(bucket => history.hours <= 24 ? bucket.at.slice(11, 16) :
+        bucket.at.slice(5, 16).replace('T', ' '));
+    const median = history.buckets.map(bucket => bucket.median_ms);
+    const p95 = history.buckets.map(bucket => bucket.p95_ms);
+    if (pingHistoryChart) {
+        pingHistoryChart.data.labels = labels;
+        pingHistoryChart.data.datasets[0].data = median;
+        pingHistoryChart.data.datasets[1].data = p95;
+    } else {
+        const strip = document.getElementById('ping-history-availability');
+        pingHistoryChart = new Chart(document.getElementById('ping-history-chart'), {
+            type: 'line',
+            data: { labels, datasets: [
+                { label: 'Median', data: median, borderWidth: 2 },
+                { label: '95th percentile', data: p95, borderWidth: 1.5, borderDash: [5, 3], order: 1 }
+            ] },
+            options: {
+                responsive: true, maintainAspectRatio: false, animation: false, spanGaps: false,
+                elements: { point: {
+                    radius: ({ dataset, dataIndex }) =>
+                        dataset.data[dataIndex - 1] == null && dataset.data[dataIndex + 1] == null ? 3 : 0,
+                    hoverRadius: 4
+                } },
+                interaction: { intersect: false, mode: 'index' },
+                plugins: { legend: { display: false } },
+                scales: {
+                    x: { offset: true, ticks: { maxTicksLimit: 7, maxRotation: 0 }, grid: { display: false } },
+                    y: { beginAtZero: true, title: { text: 'ms', display: true } }
+                }
+            },
+            plugins: [{
+                id: 'pingHistoryStripAlignment',
+                afterLayout(chart) {
+                    // Keep equal-width strip cells aligned with the chart's equal-width time buckets.
+                    if (!chart.width) return;
+                    strip.style.marginLeft = `${chart.chartArea.left}px`;
+                    strip.style.marginRight = `${chart.width - chart.chartArea.right}px`;
+                }
+            }]
+        });
+    }
+    pingHistoryChart.options.plugins.tooltip.callbacks.title = ([point]) =>
+        `${pingTimeFormat.format(new Date(history.buckets[point.dataIndex].at))} UTC`;
+    updatePingChartTheme();
+}
+
+function updatePingChartTheme() {
+    if (!pingHistoryChart) return;
+    const theme = getComputedStyle(document.documentElement);
+    const color = name => theme.getPropertyValue(name).trim();
+    const [median, p95] = pingHistoryChart.data.datasets;
+    median.borderColor = median.backgroundColor = color('--focus');
+    p95.borderColor = p95.backgroundColor = color('--attention');
+    for (const series of [median, p95]) {
+        series.pointBorderColor = series.pointBackgroundColor = series.borderColor;
+    }
+    for (const axis of Object.values(pingHistoryChart.options.scales)) {
+        axis.ticks.color = axis.title.color = color('--muted-ink');
+        axis.grid.color = color('--line');
+        axis.border.color = color('--line');
+    }
+    pingHistoryChart.update('none');
+}
+
+let collectorHealthPending = false;
+async function loadCollectorHealth() {
+    if (collectorHealthPending) return;
+    collectorHealthPending = true;
+    const score = document.getElementById('device-performance-score');
+    try {
+        const { latest } = await apiRequest(`/api/performance/device/${deviceId}`);
+        if (latest?.health_score == null) {
+            score.textContent = 'No collector scores recorded.';
+            return;
+        }
+        const time = document.createElement('time');
+        if (latest.timestamp) time.dateTime = latest.timestamp;
+        time.textContent = latest.timestamp ? formatDate(latest.timestamp) : 'Time unavailable';
+        const grade = latest.grade ? ` · Grade ${latest.grade}` : '';
+        score.replaceChildren(`Last recorded score ${Math.round(latest.health_score)}/100${grade} · `, time);
+    } catch (error) {
+        score.textContent = 'Collector health is unavailable.';
+    } finally {
+        collectorHealthPending = false;
     }
 }
 
@@ -764,9 +700,6 @@ function updateDeviceInfoCards(device) {
         ['Group / Room', [device.device_group, device.room_location].filter(Boolean).join(' / ') || '—'],
         ['Priority', device.device_priority || 'normal'],
         ['Last Seen', device.last_seen ? formatDate(device.last_seen) : 'Never'],
-        ['Response Time', fmtMs(device.latest_response_time)],
-        ['Uptime (7d)', fmtPct(device.uptime_percentage)],
-        ['Health Score', device.health_score != null ? `${Math.round(device.health_score)} (${device.performance_grade || ''})` : 'N/A'],
         ['Tags', (device.tags || []).join(', ') || '—'],
         ['mDNS services', (device.mdns_services || []).join(', ') || 'none seen'],
         ['Notes', device.notes || '—'],
@@ -774,28 +707,6 @@ function updateDeviceInfoCards(device) {
     ];
     document.getElementById('device-info').innerHTML = cards.map(([label, value]) => `
         <div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join('');
-}
-
-function updateStatistics(device) {
-    const stats = (device.statistics && device.statistics['24h']) || {};
-    const stats7 = (device.statistics && device.statistics['7d']) || {};
-    const cell = (value, label) => `
-        <div class="col-6 col-md-3">
-            <div class="text-center p-3">
-                <div class="h4 mb-1">${escapeHtml(value)}</div>
-                <div class="small text-muted">${escapeHtml(label)}</div>
-            </div>
-        </div>`;
-    document.getElementById('device-statistics').innerHTML = `<div class="row">
-        ${cell(stats.total_checks ?? 0, 'Checks (24h)')}
-        ${cell(stats.successful_checks ?? 0, 'Successful (24h)')}
-        ${cell(fmtMs(stats.avg_response_time), 'Avg response (24h)')}
-        ${cell(fmtPct(stats.uptime_percentage), 'Uptime (24h)')}
-        ${cell(fmtMs(stats.min_response_time), 'Best (24h)')}
-        ${cell(fmtMs(stats.max_response_time), 'Worst (24h)')}
-        ${cell(fmtPct(stats7.uptime_percentage), 'Uptime (7d)')}
-        ${cell(stats7.total_checks ?? 0, 'Checks (7d)')}
-    </div>`;
 }
 
 function updateAlerts(device) {
@@ -820,36 +731,6 @@ function updateAlerts(device) {
                 `<span>${escapeHtml(entry.detail)}</span>`}</div>
             <time datetime="${escapeHtml(entry.timestamp || '')}">${escapeHtml(entry.timestamp ? formatDate(entry.timestamp) : 'Time unavailable')}</time>
         </li>`).join('')}</ul>` : '<p class="text-muted mb-0">No recent alerts or IP changes</p>';
-}
-
-function updateMonitoringData(device) {
-    const rows = (device.monitoring_history || []).slice(0, 50);
-    const body = document.getElementById('monitoring-data-table');
-    if (!rows.length) {
-        body.innerHTML = '<tr><td colspan="3" class="text-muted">No monitoring data in the last 24 hours</td></tr>';
-        return;
-    }
-    body.innerHTML = rows.map(r => {
-        const ok = r.response_time !== null && r.response_time !== undefined;
-        return `<tr>
-            <td>${escapeHtml(formatDate(r.timestamp))}</td>
-            <td>${ok ? escapeHtml(fmtMs(r.response_time)) : '—'}</td>
-            <td><span class="badge ${ok ? 'bg-success' : 'bg-danger'}">${ok ? 'reply' : 'no reply'}</span></td>
-        </tr>`;
-    }).join('');
-}
-
-function updateCharts(device) {
-    // One source for every range: the detail payload holds at most 100 rows, about 17 h at the 600 s ping interval, not the 24 h a click on 24H draws
-    if (responseTimeChart) loadChartData(selectedChartHours);
-    if (uptimeChart) {
-        const stats = (device.statistics && device.statistics['24h']) || {};
-        const up = Number(stats.uptime_percentage ?? 0);
-        uptimeChart.data.datasets[0].data = stats.total_checks ? [up, Math.max(0, 100 - up)] : [];
-        document.getElementById('uptime-sample-summary').textContent = stats.total_checks ?
-            `${stats.successful_checks} successful of ${stats.total_checks} checks · ${fmtPct(up)} availability` : 'No ping samples in this window';
-        uptimeChart.update();
-    }
 }
 
 async function loadOpenPorts() {
@@ -877,14 +758,11 @@ async function loadOpenPorts() {
 }
 
 function setupEventListeners() {
-    document.querySelectorAll('.time-period-btn:not(.perf-range-btn)').forEach(btn => {
-        btn.addEventListener('click', function() {
-            document.querySelectorAll('.time-period-btn:not(.perf-range-btn)').forEach(b => b.classList.remove('active'));
-            this.classList.add('active');
-            selectedChartHours = parseInt(this.dataset.period, 10) || 24;
-            loadChartData(selectedChartHours);
-            loadPerformance(selectedChartHours);
-        });
+    document.getElementById('ping-history-range').addEventListener('change', loadPingHistory);
+    const collector = document.getElementById('device-performance-evidence');
+    collector.addEventListener('toggle', () => { if (collector.open) loadCollectorHealth(); });
+    new MutationObserver(updatePingChartTheme).observe(document.documentElement, {
+        attributes: true, attributeFilter: ['data-bs-theme']
     });
     const on = (id, handler) => { const el = document.getElementById(id); if (el) el.addEventListener('click', (e) => { e.preventDefault(); handler(); }); };
     on('ping-device-btn', pingDevice);
@@ -895,41 +773,6 @@ function setupEventListeners() {
     on('edit-device-btn', openEditModal);
     on('delete-device-btn', deleteDevice);
     on('save-device-btn', saveDeviceChanges);
-    on('export-data-btn', exportData);
-    document.querySelectorAll('.perf-range-btn').forEach(btn => {
-        btn.addEventListener('click', function() {
-            document.querySelectorAll('.perf-range-btn').forEach(b => b.classList.remove('active'));
-            this.classList.add('active');
-            const hours = Number(this.dataset.hours);
-            const responseRange = document.querySelector(`.time-period-btn[data-period="${hours}"]`);
-            if (responseRange) responseRange.click();
-            else loadPerformance(hours);
-        });
-    });
-}
-
-async function loadChartData(period) {
-    // data-period is a number of hours (1, 6, 24, 168); /api/monitoring/data caps at 7 days
-    const hours = parseInt(period, 10);
-    if (!hours || !currentDevice) return;
-    try {
-        const data = await apiRequest(`/api/monitoring/data?device_id=${deviceId}&hours=${hours}&limit=500`);
-        const rows = (data.data || data.monitoring_data || []).slice().sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
-        if (selectedChartHours !== hours) return;
-        document.getElementById('response-sample-summary').textContent = rows.length ?
-            `${rows.filter(row => row.response_time != null).length} replies in ${rows.length} plotted samples` : 'No ping samples in this window';
-        if (responseTimeChart) {
-            // Up to a day the time alone; 7 days needs the date, kept short
-            const label = hours > 24
-                ? d => d.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
-                : d => d.toLocaleTimeString();
-            responseTimeChart.data.labels = rows.map(r => label(new Date(r.timestamp)));
-            responseTimeChart.data.datasets[0].data = rows.map(r => r.response_time);
-            responseTimeChart.update();
-        }
-    } catch (error) {
-        showError(`Could not load chart data: ${error.message}`);
-    }
 }
 
 function showDiagnostic(title, message) {
@@ -943,7 +786,7 @@ async function pingDevice() {
     try {
         const data = await apiRequest(`/api/devices/${deviceId}/ping`, { method: 'POST', body: {} });
         showDiagnostic('Ping', data.message || 'Ping requested');
-        setTimeout(loadDeviceData, 4000);
+        scheduleLiveReload(true, 4000);
     } catch (error) {
         showDiagnostic('Ping failed', error.message);
     } finally {
@@ -1075,10 +918,6 @@ async function deleteDevice() {
     } catch (error) {
         showError(`Delete failed: ${error.message}`);
     }
-}
-
-function exportData() {
-    window.open(`/api/devices/${deviceId}/history.csv`, '_blank');
 }
 
 function formatDate(dateString) {

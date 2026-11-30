@@ -5,11 +5,12 @@ const { test, expect } = require('@playwright/test');
 
 const PAGES = ['/', '/devices', '/alerts', '/analytics', '/network-map', '/security', '/settings', '/about'];
 
-async function firstDeviceId(request) {
+async function deviceWithRecentReply(request) {
   const res = await request.get('/api/devices');
   expect(res.ok()).toBeTruthy();
   const body = await res.json();
-  return body.devices && body.devices.length ? body.devices[0].id : null;
+  const since = Date.now() - 24 * 3600000;
+  return body.devices?.find(device => device.latest_response_time != null && Date.parse(device.latest_check) > since)?.id ?? null;
 }
 
 function collectPageErrors(page) {
@@ -39,16 +40,47 @@ test.describe('Pages render without script errors', () => {
     });
   }
 
-  test('device page renders its charts and performance card', async ({ page, request }) => {
-    const id = await firstDeviceId(request);
-    test.skip(id === null, 'no devices in this instance');
+  test('device page renders a stable Ping history chart on desktop and phone', async ({ page, request }) => {
+    const id = await deviceWithRecentReply(request);
+    test.skip(id === null, 'no device with a timed reply in the chart window');
     const errors = collectPageErrors(page);
+    await page.addInitScript(() => localStorage.setItem('homenetmon-theme', 'dark'));
+    await page.route(`**/api/devices/${id}/ping`, route => {
+      expect(route.request().method()).toBe('POST');
+      return route.fulfill({json: {success: true, message: 'Ping reply recorded'}});
+    });
     await page.goto(`/device/${id}`);
-    await expect(page.locator('#responseTimeChart')).toBeVisible();
-    await expect(page.locator('#uptimeChart')).toBeVisible();
-    await expect(page.locator('#performanceChart')).toBeVisible();
-    await expect(page.locator('#ping-device-btn')).toBeAttached();   // inside an actions dropdown
-    await page.waitForTimeout(1500);
+    const chart = page.locator('#ping-history-chart');
+    await expect(page.getByRole('heading', {name: 'Ping history', exact: true})).toBeVisible();
+    await expect(chart).toBeVisible();
+    await expect.poll(() => page.evaluate(() => Boolean(window['Chart']?.getChart('ping-history-chart')))).toBeTruthy();
+    await expect(page.locator('#device-performance-evidence')).toHaveJSProperty('open', false);
+    await expect(page.locator('html')).toHaveAttribute('data-bs-theme', 'dark');
+
+    const stableChartSize = async () => {
+      const before = await chart.boundingBox();
+      expect(before?.height).toBeGreaterThan(100);
+      for (const delay of [375, 400]) {
+        await page.waitForTimeout(delay);   // Watch for Chart.js' earlier resize feedback loop.
+        const after = await chart.boundingBox();
+        expect(Math.abs(after.width - before.width)).toBeLessThanOrEqual(2);
+        expect(Math.abs(after.height - before.height)).toBeLessThanOrEqual(2);
+      }
+      return before.width;
+    };
+    const desktopWidth = await stableChartSize();
+    await page.setViewportSize({width: 390, height: 844});
+    await expect.poll(async () => (await chart.boundingBox()).width).toBeLessThan(desktopWidth);
+    await stableChartSize();
+    expect(await page.locator('body').evaluate(body => body.scrollWidth <= body.clientWidth + 1)).toBeTruthy();
+
+    await page.getByRole('button', {name: 'Device Control'}).click();
+    for (const name of ['Ping Device', 'Wake on LAN', 'Port Scan', 'Discover Info', 'Traceroute']) {
+      await expect(page.getByRole('link', {name: new RegExp(`${name}$`)})).toBeVisible();
+    }
+    await page.getByRole('link', {name: /Ping Device$/}).click();
+    await expect(page.locator('#device-diagnostic-result')).toContainText('Ping reply recorded');
+    await expect(page.getByRole('button', {name: 'Edit', exact: true})).toBeVisible();
     expect(errors.filter((e) => !/cdn\.|ERR_/.test(e))).toEqual([]);
   });
 });
@@ -1067,20 +1099,142 @@ test.describe('API smoke', () => {
   });
 });
 
-test.describe('2.9.0 UI fixes', () => {
-  test('device page range buttons change the response chart', async ({ page, request }) => {
-    const id = await firstDeviceId(request);
-    test.skip(id === null, 'no devices in this instance');
-    await page.goto(`/device/${id}`);
-    await expect(page.locator('.time-period-btn.active:not(.perf-range-btn)')).toHaveAttribute('data-period', '24');
-    const seen = [];
-    page.on('request', (req) => { if (req.url().includes('/api/monitoring/data')) seen.push(req.url()); });
-    await page.locator('.time-period-btn[data-period="168"]').click();
-    await page.waitForTimeout(1500);
-    expect(seen.some((u) => /hours=168/.test(u))).toBeTruthy();
-    await expect(page.locator('.time-period-btn.active:not(.perf-range-btn)')).toHaveAttribute('data-period', '168');
+test('device Ping history keeps buckets and CSV in the selected range through late replies', async ({ page }) => {
+  const id = 2027;
+  const through = '2026-11-30T12:07:00.000Z';
+  const saved = {
+    24: {samples: 4, misses: 2, median_ms: 0.46, p95_ms: 0.66, peak_ms: 0.68},
+    168: {samples: 7, misses: 4, median_ms: 2.5, p95_ms: 4.5, peak_ms: 4.5},
+    720: {samples: 12, misses: 12, median_ms: null, p95_ms: null, peak_ms: null},
+  };
+  const missed = count => ({samples: count, misses: count, median_ms: null, p95_ms: null, peak_ms: null});
+  const reply = (ms, count = 1) => ({samples: count, misses: 0, median_ms: ms, p95_ms: ms, peak_ms: ms});
+  const sampledBuckets = {
+    24: [reply(0.24), missed(0), missed(2), reply(0.68)],
+    168: [reply(2.5, 2), missed(0), missed(4), reply(4.5)],
+    720: [missed(12)],
+  };
+  function pingHistory(hours, end = through) {
+    const bucketMinutes = {24: 15, 168: 60, 720: 360}[hours];
+    const step = bucketMinutes * 60000;
+    const since = Date.parse(end) - hours * 3600000;
+    const first = Math.floor(since / step) * step;
+    const count = Math.floor(Date.parse(end) / step) - Math.floor(since / step) + 1;
+    const data = sampledBuckets[hours];
+    return {hours, bucket_minutes: bucketMinutes, since: new Date(since).toISOString(), through: end,
+      summary: saved[hours], buckets: Array.from({length: count}, (_, index) => ({
+        at: new Date(first + index * step).toISOString(), ...(data[index - count + data.length] || missed(0)),
+      })),
+    };
+  }
+
+  let seenLate, releaseLate, doneLate;
+  const lateSeen = new Promise(resolve => { seenLate = resolve; });
+  const lateRelease = new Promise(resolve => { releaseLate = resolve; });
+  const lateDone = new Promise(resolve => { doneLate = resolve; });
+  const requested = [];
+  await page.route(`**/api/devices/${id}`, route => route.fulfill({json: {success: true, device: {
+    id, display_name: 'Lab switch', ip_address: '192.168.1.21', status: 'up', is_monitored: true, tags: [],
+  }}}));
+  await page.route(`**/api/performance/device/${id}/ping-history?*`, async route => {
+    const hours = Number(new URL(route.request().url()).searchParams.get('hours'));
+    requested.push(hours);
+    if (hours === 168 && requested.filter(value => value === 168).length === 1) {
+      seenLate();
+      await lateRelease;
+      const stale = pingHistory(168, '2026-11-30T12:01:00.000Z');
+      // A cancelled request and a completed stale response are both safe outcomes.
+      await route.fulfill({json: {...stale, summary: {...stale.summary, samples: 99}}}).catch(() => {});
+      doneLate();
+      return;
+    }
+    await route.fulfill({json: pingHistory(hours)});
+  });
+  await page.route(url => url.pathname === `/api/performance/device/${id}`, route => route.fulfill({json: {
+    latest: {health_score: 82, grade: 'B', status: 'good'},
+  }}));
+  const csvPath = `/api/devices/${id}/history.csv`;
+  await page.route(`**${csvPath}?*`, route => {
+    const query = new URL(route.request().url()).searchParams;
+    expect([query.get('hours'), query.get('through')]).toEqual(['720', through]);
+    return route.fulfill({body: 'timestamp_utc,response_ms\n', headers: {
+      'Content-Type': 'text/csv', 'Content-Disposition': 'attachment; filename="ping-history.csv"',
+    }});
   });
 
+  await page.goto(`/device/${id}`);
+  const range = page.locator('#ping-history-range');
+  const summary = page.locator('#ping-history-summary');
+  const csv = page.locator('#ping-history-csv');
+  const availability = page.locator('#ping-history-availability');
+  const collector = page.locator('#device-performance-evidence');
+  const expectCsvWindow = hours => expect.poll(async () => {
+    const href = await csv.getAttribute('href');
+    if (!href) return null;
+    const url = new URL(href, page.url());
+    return [url.pathname, url.searchParams.get('hours'), url.searchParams.get('through')];
+  }).toEqual([csvPath, String(hours), through]);
+  await expect(range).toHaveValue('24');
+  await expect(summary).toContainText('2 of 4 checks replied');
+  await expect(page.locator('#ping-history-median')).toHaveText('0.46 ms');
+  await expectCsvWindow(24);
+
+  const series = await page.evaluate(() => {
+    const chart = window['Chart'].getChart('ping-history-chart');
+    const median = chart.data.datasets[0];
+    const isolated = chart.getDatasetMeta(0).data.at(-4);
+    const cells = Array.from(document.querySelectorAll('#ping-history-availability [data-state]'));
+    const canvasLeft = chart.canvas.getBoundingClientRect().left;
+    const alignment = [0, cells.length - 4, cells.length - 1].map(index => {
+      const cell = cells[index].getBoundingClientRect();
+      return Math.abs(cell.left + cell.width / 2 - (canvasLeft + chart.scales.x.getPixelForValue(index)));
+    });
+    return {points: median.data.slice(-4), labels: chart.data.labels.length,
+      spansGaps: median.spanGaps ?? chart.options.spanGaps,
+      visibleIsolatedPoint: !isolated.skip && isolated.options.radius > 0, alignment};
+  });
+  expect(series.points).toEqual([0.24, null, null, 0.68]);
+  expect(series.spansGaps).toBe(false);
+  expect(series.visibleIsolatedPoint).toBeTruthy();
+  expect(Math.max(...series.alignment)).toBeLessThanOrEqual(2);
+  expect(series.labels).toBe(pingHistory(24).buckets.length);
+  await expect(availability.locator('[data-state]')).toHaveCount(series.labels);
+  const states = await availability.locator('[data-state]').evaluateAll(cells => cells.slice(-4).map(cell => cell.dataset.state));
+  expect(states).toEqual(['reply', 'gap', 'missed', 'reply']);
+  await page.locator('#ping-history-measurements summary').click();
+  const measures = page.getByRole('table', {name: 'Ping measurements by UTC time bucket'});
+  const rows = measures.locator('tbody tr');
+  await expect(rows.nth(series.labels - 3).getByRole('cell')).toHaveText(['0', '0', '—', '—', '—']);
+  await expect(rows.nth(series.labels - 2).getByRole('cell')).toHaveText(['0', '2', '—', '—', '—']);
+  await expect(measures.getByText('0.24 ms').first()).toBeVisible();
+
+  await range.selectOption('168');
+  await lateSeen;
+  await range.selectOption('720');
+  await expect(summary).toContainText('0 of 12 checks replied');
+  await expect(page.getByText('No timed replies in this window.')).toBeVisible();
+  await expect(page.locator('#ping-history-chart')).toBeHidden();
+  await expectCsvWindow(720);
+  const downloaded = page.waitForEvent('download');
+  await csv.click();
+  expect((await downloaded).suggestedFilename()).toBe('ping-history.csv');
+
+  await range.selectOption('168');
+  await expect(summary).toContainText('3 of 7 checks replied');
+  await expectCsvWindow(168);
+  releaseLate();
+  await lateDone;
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  await expect(summary).toContainText('3 of 7 checks replied');
+  await expectCsvWindow(168);
+  expect(requested).toEqual([24, 168, 720, 168]);
+
+  await expect(collector).toHaveJSProperty('open', false);
+  await collector.locator('summary').click();
+  await expect(collector).toContainText('82');
+});
+
+test.describe('2.9.0 UI fixes', () => {
   test('needs-attention switch shows inline editors', async ({ page }) => {
     await page.goto('/devices');
     await page.locator('#needs-attention').check();

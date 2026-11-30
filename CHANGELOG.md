@@ -4,6 +4,16 @@ All notable changes to HomeNetMon will be documented in this file.
 
 ## [Unreleased]
 
+## [2.19.0] - 2026-11-30
+
+### Changed
+- Device details show one Ping history section with a shared range, timed replies, a check strip, and an exact-window CSV.
+- Device collector scores appear in expandable diagnostics.
+
+### Fixed
+- Device charts keep a stable height on desktop and mobile.
+- Seven-day device history uses the complete saved window, including missed checks and gaps in sampling.
+
 ## [2.18.0] - 2026-11-30
 
 ### Added

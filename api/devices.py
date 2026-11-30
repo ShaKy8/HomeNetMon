@@ -13,6 +13,7 @@ from models import db, Device, MonitoringData, Alert, DeviceIpHistory, device_av
 from monitoring.monitor import DeviceMonitor
 from services.discovery_history import recent_discovery
 from services.pagination import paginator, create_pagination_response
+from services.ping_history import device_history_hours
 from services.query_cache import get_cached_device_list, invalidate_device_cache
 from sqlalchemy import case
 from sqlalchemy.exc import SQLAlchemyError
@@ -596,12 +597,15 @@ def delete_device(device_id):
 
 @devices_bp.route('/<int:device_id>/history.csv', methods=['GET'])
 @create_endpoint_limiter('relaxed')
+@handle_errors()
 def get_device_history_csv(device_id):
     """Export per-device ping history as CSV.
 
     Query params:
         days (int, default 30, max 365): how far back to export
-        limit (int, default 100000): hard cap on rows returned
+        hours (1, 6, 24, 168, or 720): use the Ping history range instead of days
+        through (ISO timestamp with offset): pin an hours export to a displayed window
+        limit (int): cap on rows, defaults to 100000 for days exports
 
     The response is a downloadable CSV with one row per monitoring sample:
     timestamp_utc, response_time_ms, packet_loss_pct, success.
@@ -610,22 +614,49 @@ def get_device_history_csv(device_id):
     if not device:
         return jsonify({'error': 'Device not found'}), 404
 
-    try:
-        days = max(1, min(int(request.args.get('days', 30)), 365))
-    except (TypeError, ValueError):
-        days = 30
-    try:
-        row_limit = max(1, min(int(request.args.get('limit', 100000)), 500000))
-    except (TypeError, ValueError):
-        row_limit = 100000
+    query = db.session.query(
+        MonitoringData.timestamp, MonitoringData.response_time, MonitoringData.packet_loss,
+    ).filter_by(device_id=device_id)
+    raw_hours = request.args.get('hours')
+    raw_through = request.args.get('through')
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    if raw_hours is None:
+        if raw_through is not None:
+            raise ValidationError('hours is required with through.', field='hours')
+        try:
+            days = max(1, min(int(request.args.get('days', 30)), 365))
+        except (TypeError, ValueError):
+            days = 30
+        suffix = f'{days}d'
+        query = query.filter(MonitoringData.timestamp >= now - timedelta(days=days))
+    else:
+        hours = device_history_hours(raw_hours)
+        through = now
+        try:
+            if raw_through is not None:
+                if len(raw_through) > 64:
+                    raise ValueError
+                parsed = datetime.fromisoformat(raw_through)
+                if parsed.tzinfo is None:
+                    raise ValueError
+                through = parsed.astimezone(timezone.utc).replace(tzinfo=None)
+                if through > now:
+                    raise ValueError
+            since = through - timedelta(hours=hours)
+        except (ValueError, OverflowError):
+            raise ValidationError('through must be a valid timestamp with a timezone and no later than now.',
+                                  field='through') from None
+        suffix = f'{hours}h'
+        query = query.filter(MonitoringData.timestamp.between(since, through))
 
-    cutoff = datetime.utcnow() - timedelta(days=days)
-    rows = (MonitoringData.query
-            .filter(MonitoringData.device_id == device_id,
-                    MonitoringData.timestamp >= cutoff)
-            .order_by(MonitoringData.timestamp.asc())
-            .limit(row_limit)
-            .all())
+    query = query.order_by(MonitoringData.timestamp, MonitoringData.id)
+    if raw_hours is None or 'limit' in request.args:
+        try:
+            row_limit = max(1, min(int(request.args.get('limit', 100000)), 500000))
+        except (TypeError, ValueError):
+            row_limit = 100000
+        query = query.limit(row_limit)
+    rows = query.all()
 
     buf = io.StringIO()
     writer = csv.writer(buf)
@@ -639,7 +670,7 @@ def get_device_history_csv(device_id):
         ])
 
     safe_name = (device.display_name or device.ip_address or f'device-{device_id}').replace('/', '-').replace(' ', '_')
-    filename = f"{safe_name}_history_{days}d.csv"
+    filename = f"{safe_name}_history_{suffix}.csv"
     return Response(
         buf.getvalue(),
         mimetype='text/csv',

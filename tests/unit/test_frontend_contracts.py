@@ -313,8 +313,6 @@ class TestEndpointsFixedBySweep:
         body = r.get_json()
         assert set(body) >= {'device', 'latest', 'window'}
         assert body['window']['checks'] == 0 and body['window']['uptime_pct'] is None
-        html = client.get(f'/device/{device.id}').get_data(as_text=True)
-        assert 'id="performanceChart"' in html and '/api/performance/device/' in html
 
     def test_topology_engine_has_an_app_context_without_an_attached_app(self, app):
         from services.network_topology import NetworkTopologyEngine
@@ -347,10 +345,12 @@ class TestLiveRegressions:
 
 class TestPhase1Fixes:
 
-    def test_device_page_defines_its_chart_initialiser(self):
-        html = (ROOT / 'templates/device_detail.html').read_text()
-        assert 'function initializeCharts()' in html
-        assert html.index('initializeCharts();') < html.index('loadDeviceData();')
+    def test_device_page_has_one_ping_history_range(self, client, device):
+        html = client.get(f'/device/{device.id}').get_data(as_text=True)
+        ranges = re.findall(r'<select\b[^>]*\bid="ping-history-range"[^>]*>(.*?)</select>', html, re.S)
+        assert len(ranges) == 1
+        assert re.findall(r'<option\b[^>]*\bvalue="(\d+)"', ranges[0]) == ['1', '6', '24', '168', '720']
+        assert 'id="ping-history-chart"' in html and 'id="device-performance-evidence"' in html
 
     def test_device_header_stacks_above_the_cards_below_it(self):
         """The header's backdrop-filter makes it a stacking context, so its Device Control menu is
@@ -358,39 +358,6 @@ class TestPhase1Fixes:
         header = next(body for sel, body in TestLightTheme._rules('device_detail') if sel == '.device-header')
         assert 'backdrop-filter' in header
         assert re.search(r'position\s*:\s*relative', header) and re.search(r'z-index\s*:\s*[1-9]', header)
-
-    def test_performance_chart_has_a_box_of_its_own(self):
-        """Chart.js sizes a responsive canvas to its parent. While the canvas shared .chart-body with the
-        tiles above it, every resize made it taller by the tiles' height, without end."""
-        html = (ROOT / 'templates/device_detail.html').read_text()
-        assert re.search(r'<div class="chart-canvas-box">\s*<canvas id="performanceChart"[^>]*></canvas>\s*</div>', html)
-        box = next((body for sel, body in TestLightTheme._rules('device_detail') if sel == '.chart-canvas-box'), '')
-        assert re.search(r'position\s*:\s*relative', box) and re.search(r'(?<![-\w])height\s*:\s*\d+px', box)
-
-    def test_performance_chart_labels_are_short(self):
-        """A bare toLocaleString() label is 22 characters ("11/17/2026, 7:00:00 PM"). Rotated to fit a phone,
-        those labels took half of the chart's 220 px box."""
-        html = (ROOT / 'templates/device_detail.html').read_text()
-        body = html[html.index('async function loadPerformance'):html.index('function updateDeviceInfoCards')]
-        assert 'toLocaleString()' not in body and 'toLocaleDateString()' not in body
-        assert "{ month: 'short', day: 'numeric', hour: 'numeric' }" in body
-
-    def test_response_time_chart_keeps_short_labels_after_a_range_click(self):
-        """The page load labels the chart with the time alone. A range button went through loadChartData,
-        which used a bare toLocaleString(): the labels switched to "11/18/2026, 2:28:43 AM"."""
-        html = (ROOT / 'templates/device_detail.html').read_text()
-        body = html[html.index('async function loadChartData'):html.index('async function pingDevice')]
-        assert 'toLocaleString()' not in body and 'toLocaleTimeString()' in body
-        assert "{ month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }" in body
-
-    def test_response_time_chart_has_one_data_source(self):
-        """The page load and each reload drew 24H from the detail payload's monitoring_history, which holds at most
-        100 rows (about 17 hours at the 600 s ping interval); a click on 24H drew the whole day from
-        /api/monitoring/data. Every range now comes from loadChartData()."""
-        html = (ROOT / 'templates/device_detail.html').read_text()
-        body = html[html.index('function updateCharts'):html.index('async function loadOpenPorts')]
-        assert 'monitoring_history' not in body
-        assert 'loadChartData(selectedChartHours)' in body
 
     def test_device_status_update_for_this_device_reloads_the_page(self):
         """deviceId is text from the URL ("139"); the event carries a number. Number(...) === deviceId was never
@@ -407,13 +374,6 @@ class TestPhase1Fixes:
         body = html[html.index('function subscribeToLiveUpdates'):html.index('function loadDeviceData')]
         assert 'Number(alert.device_id) === Number(deviceId)' in body
         assert 'Number(alert.device_id) === deviceId' not in body
-
-    def test_chart_header_wraps_its_range_buttons_on_a_phone(self):
-        """Four 44 px range buttons need 239 px; a 390 px screen leaves the header 308 px. Without wrapping, the
-        title shrank to three lines and the 7D button still stuck 11 px out of the Response Time card."""
-        header = next((body for sel, body in TestLightTheme._rules('device_detail') if sel == '.chart-header'), '')
-        assert re.search(r'flex-wrap\s*:\s*wrap', header)
-        assert re.search(r'(?<![-\w])gap\s*:', header)
 
     def test_shared_shell_keeps_search_and_primary_links_in_page_flow(self, client):
         html = client.get('/').get_data(as_text=True)
@@ -632,11 +592,8 @@ class TestAnalyticsScriptDeclarations:
 class TestTwoNineUiFixes:
     """Behaviour pinned by the 2.9.0 UI fixes (C1 of the plan)."""
 
-    def test_device_page_ranges_and_live_updates(self, client, device):
+    def test_device_page_subscribes_to_live_updates(self, client, device):
         html = client.get(f'/device/{device.id}').get_data(as_text=True)
-        assert 'const hours = parseInt(period, 10);' in html
-        assert "'.time-period-btn:not(.perf-range-btn)'" in html
-        assert '<button class="time-period-btn active" data-period="24">' in html
         assert 'setInterval(loadDeviceData, 30000)' not in html and 'subscribeToLiveUpdates()' in html
         assert "types: ['device_status', 'alerts']" in html
 

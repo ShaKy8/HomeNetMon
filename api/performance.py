@@ -5,13 +5,15 @@ PerformanceMetrics) with percentiles computed from the raw ping samples in the w
 `/device/<id>/timeline` buckets the collector rows by hour or day for the chart.
 """
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from math import ceil
 
 from flask import Blueprint, jsonify, request
 
 from api.rate_limited_endpoints import create_endpoint_limiter
-from models import Device, MonitoringData, PerformanceMetrics
+from core.error_handler import ResourceNotFoundError, handle_errors
+from models import Device, MonitoringData, PerformanceMetrics, db
+from services.ping_history import DEVICE_BUCKET_MINUTES, device_history_hours, latency_buckets, latency_stats
 
 performance_bp = Blueprint('performance', __name__)
 
@@ -80,6 +82,31 @@ def get_device_performance(device_id):
         })
     except Exception as e:
         return jsonify({'error': str(e)}), 500
+
+
+@performance_bp.route('/device/<int:device_id>/ping-history', methods=['GET'])
+@create_endpoint_limiter('relaxed')
+@handle_errors()
+def get_device_ping_history(device_id):
+    """Bucket saved device pings for ?hours=1, 6, 24, 168, or 720."""
+    hours = device_history_hours(request.args.get('hours', '24'))
+    if db.session.get(Device, device_id) is None:
+        raise ResourceNotFoundError('Device', device_id)
+
+    minutes = DEVICE_BUCKET_MINUTES[hours]
+    through = datetime.now(timezone.utc).replace(tzinfo=None)
+    since = through - timedelta(hours=hours)
+    rows = db.session.query(MonitoringData.timestamp, MonitoringData.response_time).filter(
+        MonitoringData.device_id == device_id, MonitoringData.timestamp.between(since, through),
+    ).all()
+    return jsonify({
+        'hours': hours,
+        'bucket_minutes': minutes,
+        'since': since.isoformat() + 'Z',
+        'through': through.isoformat() + 'Z',
+        'summary': latency_stats([(rtt is not None, rtt) for _, rtt in rows]),
+        'buckets': latency_buckets(((at, rtt is not None, rtt) for at, rtt in rows), since, through, minutes),
+    })
 
 
 @performance_bp.route('/device/<int:device_id>/timeline', methods=['GET'])

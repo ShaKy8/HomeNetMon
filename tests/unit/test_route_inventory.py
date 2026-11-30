@@ -67,6 +67,7 @@ ALLOWED = {
     '/api/monitoring/wan',
     '/api/notifications/history',
     '/api/performance/device/<int:device_id>',
+    '/api/performance/device/<int:device_id>/ping-history',
     '/api/performance/device/<int:device_id>/timeline',
     '/api/security/alerts',
     '/api/security/device/<int:device_id>/ports',
