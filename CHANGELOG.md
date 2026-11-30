@@ -4,6 +4,11 @@ All notable changes to HomeNetMon will be documented in this file.
 
 ## [Unreleased]
 
+## [2.18.0] - 2026-11-30
+
+### Added
+- Trends shows gateway and external latency over 24 hours or seven days, with typical and peak replies, missed checks, and sampling gaps.
+
 ## [2.17.0] - 2026-11-29
 
 ### Added

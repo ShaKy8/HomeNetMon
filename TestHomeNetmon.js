@@ -907,6 +907,83 @@ test.describe('Redesigned workspaces', () => {
     await expect(page.locator('#trends-bandwidth-note')).toContainText('Host network interfaces');
   });
 
+  test('Trends latency compares stored replies without filling sampling gaps or missed pings', async ({ page }) => {
+    const through = new Date('2026-11-29T00:17:00.000Z');
+    const requested = [];
+    await page.addInitScript(() => localStorage.setItem('homenetmon-theme', 'dark'));
+    await page.route('https://**', route => route.abort());
+    await page.route('**/api/analytics/wan-latency?*', route => {
+      const hours = Number(new URL(route.request().url()).searchParams.get('hours'));
+      requested.push(hours);
+      expect([24, 168]).toContain(hours);
+      const since = new Date(Number(through) - hours * 3600000);
+      const bucketMinutes = hours === 24 ? 15 : 60;
+      const step = bucketMinutes * 60000;
+      const first = Math.floor(Number(since) / step) * step;
+      const count = hours * 60 / bucketMinutes + 1;
+      const buckets = measurements => Array.from({length: count}, (_, index) => ({
+        ...measurements[index - count + 4] || {samples: 0, misses: 0, median_ms: null, p95_ms: null, peak_ms: null},
+        at: new Date(first + index * step).toISOString(),
+      }));
+      const gateway = [
+        {samples: 2, misses: 0, median_ms: 2, p95_ms: 3, peak_ms: 3},
+        null,
+        {samples: 2, misses: 2, median_ms: null, p95_ms: null, peak_ms: null},
+        {samples: 3, misses: 0, median_ms: 4, p95_ms: 9, peak_ms: 9},
+      ];
+      const external = hours === 168 ? [{samples: 1, misses: 1, median_ms: null, p95_ms: null, peak_ms: null}] :
+        [{samples: 2, misses: 0, median_ms: 22, p95_ms: 41, peak_ms: 41}];
+      return route.fulfill({json: {
+        hours, since: since.toISOString(), through: through.toISOString(), bucket_minutes: bucketMinutes,
+        gateway: {target: '192.168.1.1', excluded_samples: 2, buckets: buckets(gateway)},
+        external: {target: '1.1.1.1', excluded_samples: 0, buckets: buckets(external)},
+      }});
+    });
+    await page.goto('/analytics?hours=720#latency');
+    await expect(page.getByRole('tab', {name: 'Latency'})).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#trends-latency-window')).toContainText('60-minute buckets · Latency is limited to 7 days');
+    await expect(page.locator('#trends-latency-gateway-coverage')).toContainText('7 checks · 2 missed · 3 of 169 buckets sampled.');
+    await expect(page.locator('#trends-latency-gateway-coverage')).toContainText('2 checks for other targets excluded.');
+    await expect(page.locator('#trends-latency-external-coverage')).toContainText('1 check · 1 missed');
+    await expect(page.locator('#trends-latency-external-coverage')).toContainText('No replies to plot.');
+    await expect(page.locator('#trends-latency-external-chart')).toBeHidden();
+    await page.getByRole('tab', {name: 'Performance'}).click();
+    await expect(page.getByLabel('Time range')).toHaveValue('720');
+    await page.getByRole('tab', {name: 'Latency'}).click();
+    await expect(page.locator('#trends-latency-window')).toContainText('60-minute buckets');
+    await page.getByLabel('Time range').selectOption('24');
+    await expect(page).toHaveURL(/hours=24#latency$/);
+    await expect(page.locator('#trends-latency-window')).toContainText('15-minute buckets');
+    await expect(page.locator('#trends-latency-window')).not.toContainText('limited');
+    await expect(page.getByRole('heading', {name: 'Gateway · 192.168.1.1'})).toBeVisible();
+    await expect(page.getByRole('heading', {name: 'Primary external · 1.1.1.1'})).toBeVisible();
+    await expect(page.locator('#trends-latency-external-chart')).toBeVisible();
+    const charts = await page.evaluate(() => ['gateway', 'external'].map(lane => {
+      const chart = window['Chart'].getChart(`trends-latency-${lane}-chart`);
+      return {labels: chart.data.labels, series: chart.data.datasets.map(series => series.data.slice(-4)),
+        spans: chart.data.datasets.map(series => series.spanGaps), color: chart.options.scales.x.ticks.color,
+        ticks: chart.options.scales.x.ticks.maxTicksLimit,
+        recentChecks: chart.options.plugins.tooltip.callbacks.footer([{dataIndex: chart.data.labels.length - 1}])};
+    }));
+    expect(charts[0].labels).toEqual(charts[1].labels);
+    expect(charts[0].series).toEqual([[2, null, null, 4], [3, null, null, 9]]);
+    expect(charts[0].spans).toEqual([false, false]);
+    expect(charts[0].ticks).toBe(7);
+    expect(charts[0].recentChecks).toBe('3 checks · 0 missed');
+    await page.getByText('Gateway measurements', {exact: true}).click();
+    const table = page.getByRole('table', {name: 'Gateway latency measurements'});
+    await expect(table.getByText('No samples').first()).toBeVisible();
+    await expect(table.getByRole('row').last()).toContainText('4 ms');
+    await expect(table.getByRole('row').last()).toContainText('9 ms');
+    await page.setViewportSize({width: 390, height: 844});
+    await page.getByRole('button', {name: 'Dark mode'}).click();
+    await expect(page.locator('html')).toHaveAttribute('data-bs-theme', 'light');
+    await expect.poll(() => page.evaluate(() => window['Chart'].getChart('trends-latency-gateway-chart').options.scales.x.ticks.color))
+      .not.toBe(charts[0].color);
+    expect(await page.locator('body').evaluate(body => body.scrollWidth <= body.clientWidth + 1)).toBeTruthy();
+    expect(requested).toEqual([168, 24]);
+  });
+
   test('Trends separates observed Gateway reachability and optional raw WAN data', async ({ page }) => {
     const checkedAt = new Date().toISOString();
     let telemetry = {state: 'unavailable'};

@@ -78,6 +78,11 @@ Network health, ping coverage, device rankings and host-interface throughput lab
 effective window. The bandwidth view uses at most seven days of telemetry and reports traffic on
 the HomeNetMon host's interfaces.
 
+- **Latency** shows typical and slowest replies for the gateway and primary external target. Choose 24 hours for
+  15-minute buckets or seven days for hourly buckets. Longer selections show the most recent seven days.
+  Each plot uses its own scale. Expand the measurements to
+  see reply percentiles, missed checks, and sample counts. Gaps mark buckets without timed replies. If a target
+  changed, its plot follows the latest observed address in the selected window.
 - **Host bandwidth** also shows recorded gateway reachability. Compatible gateways can report physical WAN link
   properties and aggregate byte counters through read-only UPnP. To enable that source, set `GATEWAY_UPNP_IGD_IP`
   to the current private gateway address in the server environment and restart the app. A gateway with no supported

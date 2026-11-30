@@ -89,6 +89,7 @@ DATABASE_URL=sqlite:///:memory: venv/bin/python scripts/generate_api_reference.p
 | `GET` | `/api/analytics/network-trends` | Get network performance trends over time Rate limit tier: relaxed. |
 | `GET` | `/api/analytics/topology/visualization` | Get network topology data optimized for visualization Rate limit tier: relaxed. |
 | `GET` | `/api/analytics/usage-patterns` | Analyze device usage patterns over time Rate limit tier: relaxed. |
+| `GET` | `/api/analytics/wan-latency` | Bucket saved gateway and primary external ping latency for ?hours=24 or 168. Rate limit tier: relaxed. |
 | `GET` | `/api/performance/device/{device_id}` | Latest collector scores plus window percentiles for one device. Rate limit tier: relaxed. |
 | `GET` | `/api/performance/device/{device_id}/timeline` | Collector rows bucketed by hour (default) or day: health, response time, uptime. Rate limit tier: relaxed. |
 

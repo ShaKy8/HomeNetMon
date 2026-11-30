@@ -51,6 +51,9 @@
 .trends-signals dd { font-size: 1.25rem; font-weight: 650; margin: 0; }
 .trends-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
 .trends-chart { position: relative; height: 16rem; margin: .65rem 0; }
+.trends-latency-lane h3 { font-size: 1rem; margin-bottom: .3rem; overflow-wrap: anywhere; }
+.trends-latency-lane + .trends-latency-lane { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: 1rem; }
+.trends-latency-lane .trends-chart { height: clamp(10rem, 28vw, 14rem); }
 .trends-panel summary { cursor: pointer; color: var(--focus); min-height: 44px; padding: .55rem 0; }
 .trends-panel .table { margin: .4rem 0 0; }
 .trends-note { margin: 0 0 .4rem; color: var(--muted-ink); }
@@ -79,7 +82,7 @@
 </div>
 
 <div class="trends-tabs" id="analytics-tabs" role="tablist" aria-label="Trend views">
-    {% for id, label in [('overview', 'Health'), ('performance', 'Performance'), ('devices', 'Devices'), ('bandwidth', 'Host bandwidth'), ('incidents', 'Incidents')] %}
+    {% for id, label in [('overview', 'Health'), ('performance', 'Performance'), ('latency', 'Latency'), ('devices', 'Devices'), ('bandwidth', 'Host bandwidth'), ('incidents', 'Incidents')] %}
         <button class="trends-button{% if loop.first %} active{% endif %}" id="{{ id }}-tab" type="button"
                 data-bs-toggle="tab" data-bs-target="#{{ id }}-panel" aria-controls="{{ id }}-panel"
                 role="tab" aria-selected="{{ 'true' if loop.first else 'false' }}">{{ label }}</button>
@@ -201,6 +204,32 @@
             </table></div>
         </div>
     </section>
+    <section class="tab-pane" id="latency-panel" role="tabpanel" aria-labelledby="latency-tab" tabindex="0">
+        <div class="trends-panel">
+            <h2>Connection latency</h2>
+            <p id="trends-latency-window" class="trends-muted"></p>
+            <p class="trends-muted">The charts use separate reply-time scales. Buckets with no replies appear as gaps.</p>
+            {% for key, label in [('gateway', 'Gateway'), ('external', 'Primary external')] %}
+            <section class="trends-latency-lane" aria-labelledby="trends-latency-{{ key }}-heading">
+                <h3 id="trends-latency-{{ key }}-heading">{{ label }} <span id="trends-latency-{{ key }}-target" class="trends-muted"></span></h3>
+                <p id="trends-latency-{{ key }}-coverage" class="trends-muted"></p>
+                <div class="trends-chart" hidden><canvas id="trends-latency-{{ key }}-chart"
+                    aria-label="{{ label }} median and slowest ping replies" role="img"></canvas></div>
+                <details>
+                    <summary>{{ label }} measurements</summary>
+                    <div class="table-responsive" tabindex="0" role="region" aria-label="Scrollable {{ label | lower }} measurements">
+                    <table class="table table-sm" aria-label="{{ label }} latency measurements">
+                        <thead><tr>
+                            <th scope="col">Bucket start (UTC)</th><th scope="col">Checks</th><th scope="col">Missed</th>
+                            <th scope="col">Median</th><th scope="col">95th percentile</th><th scope="col">Slowest</th>
+                        </tr></thead>
+                        <tbody id="trends-latency-{{ key }}-rows"></tbody>
+                    </table></div>
+                </details>
+            </section>
+            {% endfor %}
+        </div>
+    </section>
     <section class="tab-pane" id="incidents-panel" role="tabpanel" aria-labelledby="incidents-tab" tabindex="0">
         <div class="trends-panel">
             <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
@@ -248,6 +277,7 @@ document.addEventListener('DOMContentLoaded', function() {
     const summaryFallback = document.getElementById('incident-summary-fallback');
     const copyButton = document.getElementById('incident-copy');
     let trendsChart, coverageChart, bandwidthChart;
+    const latencyCharts = {};
     let currentData;
     let requestVersion = 0;
     const cache = new Map();
@@ -269,7 +299,7 @@ document.addEventListener('DOMContentLoaded', function() {
         };
     }
 
-    function chart(id, oldChart, labels, datasets, yTitle, secondAxis) {
+    function chart(id, oldChart, labels, datasets, yTitle, secondAxis, {ticks, tooltip} = {}) {
         if (oldChart) oldChart.destroy();
         const canvas = document.getElementById(id);
         const hasData = typeof Chart !== 'undefined' && datasets.some(series => series.data.some(Number.isFinite));
@@ -287,9 +317,10 @@ document.addEventListener('DOMContentLoaded', function() {
             }))},
             options: {
                 responsive: true, maintainAspectRatio: false, animation: false,
-                plugins: {legend: {labels: {color: colors.text}}},
+                plugins: {legend: {labels: {color: colors.text}}, ...(tooltip && {tooltip})},
                 scales: {
-                    x: axis, y: {...axis, beginAtZero: true, title: scaleTitle(yTitle)},
+                    x: ticks ? {...axis, ticks: {...axis.ticks, ...ticks}} : axis,
+                    y: {...axis, beginAtZero: true, title: scaleTitle(yTitle)},
                     ...(secondAxis && {success: {...axis, position: 'right', min: 0, max: 100, title: scaleTitle('Success (%)')}}),
                 },
             },
@@ -400,6 +431,42 @@ document.addEventListener('DOMContentLoaded', function() {
             table('trends-type-rows', data.device_types.map(row => [
                 row.type, number(row.count), number(row.avg_uptime, '%'),
             ]), 3, 'No monitored devices.');
+        },
+        latency(data) {
+            const capped = data.hours < Number(range.value) ? ' · Latency is limited to 7 days.' : '';
+            text('trends-latency-window', `${timeLabel(data.since)} – ${timeLabel(data.through)} UTC · ${data.bucket_minutes}-minute buckets${capped}`);
+            for (const key of ['gateway', 'external']) {
+                const lane = data[key];
+                const field = suffix => `trends-latency-${key}-${suffix}`;
+                const {target, buckets, excluded_samples: excluded} = lane;
+                text(field('target'), target ? `· ${target}` : '');
+                const recorded = buckets.filter(bucket => bucket.samples > 0);
+                const samples = recorded.reduce((total, bucket) => total + bucket.samples, 0);
+                const misses = recorded.reduce((total, bucket) => total + bucket.misses, 0);
+                text(field('coverage'), [
+                    !target ? 'No target recorded.' : '',
+                    samples ? `${number(samples)} ${samples === 1 ? 'check' : 'checks'} · ${number(misses)} missed · ${number(recorded.length)} of ${number(buckets.length)} buckets sampled.`
+                        : 'No checks recorded in this range.',
+                    samples && samples === misses ? 'No replies to plot.' : '',
+                    excluded ? `${number(excluded)} ${excluded === 1 ? 'check' : 'checks'} for other targets excluded.` : '',
+                ].filter(Boolean).join(' '));
+                const labels = buckets.map(bucket => timeLabel(bucket.at));
+                latencyCharts[key] = chart(field('chart'), latencyCharts[key], labels, [
+                    {label: 'Median reply', data: buckets.map(bucket => bucket.median_ms), spanGaps: false, tension: 0, pointRadius: 1},
+                    {label: 'Slowest reply', data: buckets.map(bucket => bucket.peak_ms), spanGaps: false, tension: 0, pointRadius: 1, borderDash: [4, 3]},
+                ], 'Reply time (ms)', false, {
+                    ticks: {maxTicksLimit: 7, maxRotation: 0, callback: value => data.hours === 24 ?
+                        buckets[value].at.slice(11, 16) : buckets[value].at.slice(5, 10)},
+                    tooltip: {mode: 'index', intersect: false, callbacks: {footer(items) {
+                        const bucket = buckets[items[0]?.dataIndex];
+                        return bucket ? `${number(bucket.samples)} ${bucket.samples === 1 ? 'check' : 'checks'} · ${number(bucket.misses)} missed` : '';
+                    }}},
+                });
+                table(field('rows'), samples ? buckets.map((bucket, i) => [
+                    labels[i], bucket.samples ? number(bucket.samples) : 'No samples', bucket.samples ? number(bucket.misses) : '—',
+                    number(bucket.median_ms, ' ms'), number(bucket.p95_ms, ' ms'), number(bucket.peak_ms, ' ms'),
+                ]) : [], 6);
+            }
         },
         incidents(report) {
             const labels = {gateway: 'Gateway ping', external: 'Primary external ping', secondary: 'Secondary external ping',
@@ -514,6 +581,7 @@ document.addEventListener('DOMContentLoaded', function() {
             get('analytics/network-trends', hours), get('analytics/usage-patterns', hours),
         ]),
         devices: hours => get('analytics/device-insights', hours),
+        latency: hours => get('analytics/wan-latency', Math.min(hours, 168)),
         incidents: hours => incidentId ? apiRequest(`/api/monitoring/incidents?${new URLSearchParams({incident: incidentId})}`) :
             get('monitoring/incidents', Math.min(hours, 720)),
         bandwidth: hours => {

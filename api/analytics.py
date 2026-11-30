@@ -1,11 +1,13 @@
 import logging
 from flask import Blueprint, current_app, request, jsonify
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from sqlalchemy import func, and_, or_
 from models import db, Device, MonitoringData, Alert, WanCheck
 from collections import defaultdict
+from math import ceil, isfinite
 import statistics
 from api.rate_limited_endpoints import create_endpoint_limiter
+from core.error_handler import ValidationError, handle_errors
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +53,68 @@ def get_gateway_telemetry():
     telemetry = bandwidth.gateway_telemetry.snapshot(gateway, interval=bandwidth.gateway_telemetry_interval)
     return jsonify({'gateway': gateway, 'observed': observed, 'telemetry': telemetry})
 
+
+
+def _latency_bucket_start(timestamp, minutes):
+    return timestamp.replace(minute=timestamp.minute // minutes * minutes, second=0, microsecond=0)
+
+
+def _latency_lane(observations, bucket_starts, minutes):
+    # A target change would make one line compare different network paths.
+    target = next((name for _, name, _, _ in reversed(observations) if name), None)
+    excluded_samples = 0
+    buckets = {at: [] for at in bucket_starts}
+    for at, name, replied, rtt in observations:
+        if not name:
+            continue
+        if name != target:
+            excluded_samples += 1
+            continue
+        buckets[_latency_bucket_start(at, minutes)].append((replied, rtt))
+
+    result = []
+    for at, samples in buckets.items():
+        replies = sorted(rtt for replied, rtt in samples if replied and rtt is not None and rtt >= 0 and isfinite(rtt))
+        result.append({
+            'at': at.isoformat() + 'Z',
+            'samples': len(samples),
+            'misses': sum(replied is False for replied, _ in samples),
+            'median_ms': round(statistics.median(replies), 2) if replies else None,
+            'p95_ms': round(replies[ceil(len(replies) * 0.95) - 1], 2) if replies else None,
+            'peak_ms': round(replies[-1], 2) if replies else None,
+        })
+    return {'target': target, 'excluded_samples': excluded_samples, 'buckets': result}
+
+
+@analytics_bp.route('/wan-latency', methods=['GET'])
+@create_endpoint_limiter('relaxed')
+@handle_errors()
+def get_wan_latency():
+    """Bucket saved gateway and primary external ping latency for ?hours=24 or 168."""
+    raw_hours = request.args.get('hours', '24')
+    if raw_hours not in ('24', '168'):
+        raise ValidationError('hours must be 24 or 168.', field='hours')
+    hours = int(raw_hours)
+    minutes = 15 if hours == 24 else 60
+    through = datetime.now(timezone.utc).replace(tzinfo=None)
+    since = through - timedelta(hours=hours)
+    first_bucket = _latency_bucket_start(since, minutes)
+    last_bucket = _latency_bucket_start(through, minutes)
+    step = timedelta(minutes=minutes)
+    bucket_starts = [first_bucket + i * step for i in range((last_bucket - first_bucket) // step + 1)]
+
+    rows = db.session.query(
+        WanCheck.timestamp, WanCheck.gateway_ip, WanCheck.gateway_up, WanCheck.gateway_rtt_ms,
+        WanCheck.target, WanCheck.internet_up, WanCheck.target_rtt_ms,
+    ).filter(WanCheck.timestamp.between(since, through)).order_by(WanCheck.timestamp, WanCheck.id).all()
+    return jsonify({
+        'hours': hours, 'bucket_minutes': minutes,
+        'since': since.isoformat() + 'Z', 'through': through.isoformat() + 'Z',
+        'gateway': _latency_lane([(r.timestamp, r.gateway_ip, r.gateway_up, r.gateway_rtt_ms) for r in rows],
+                                 bucket_starts, minutes),
+        'external': _latency_lane([(r.timestamp, r.target, r.internet_up, r.target_rtt_ms) for r in rows],
+                                  bucket_starts, minutes),
+    })
 
 
 @analytics_bp.route('/network-health-score', methods=['GET'])

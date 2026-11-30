@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from models import Alert, Configuration, Device, DeviceIpHistory, DiscoveryRun, MonitoringData, db
+from models import Alert, Configuration, Device, DeviceIpHistory, DiscoveryRun, MonitoringData, WanCheck, db
 
 
 def _token(client):
@@ -512,6 +512,78 @@ class TestSystemAnalyticsPerformance:
     def test_analytics_routes(self, client, device, path, key):
         body = client.get(path).get_json()
         assert key in body, (path, sorted(body))
+
+    def test_wan_latency_tracks_misses_and_only_times_replies_to_the_same_target(self, client, db_session, monkeypatch):
+        now = datetime(2026, 11, 30, 12, 7)
+        bucket = now.replace(hour=11, minute=30)
+
+        class FixedClock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return now.replace(tzinfo=tz)
+
+        monkeypatch.setattr('api.analytics.datetime', FixedClock)
+        db_session.add_all([
+            WanCheck(timestamp=now - timedelta(hours=25), gateway_ip='192.168.1.99', target='8.8.8.8'),
+            WanCheck(timestamp=now - timedelta(hours=20), gateway_ip='192.168.1.2', target='8.8.8.8'),
+            WanCheck(timestamp=bucket - timedelta(minutes=1), target='1.1.1.1', secondary_target='9.9.9.9',
+                     secondary_up=True, secondary_rtt_ms=400),
+            WanCheck(timestamp=bucket, target='1.1.1.1', internet_up=True, target_rtt_ms=11),
+            WanCheck(timestamp=bucket + timedelta(seconds=1), target='1.1.1.1', internet_up=True, target_rtt_ms=17),
+            WanCheck(timestamp=bucket + timedelta(seconds=2), target='1.1.1.1', secondary_target='9.9.9.9',
+                     secondary_up=True, secondary_rtt_ms=500),
+            WanCheck(timestamp=bucket + timedelta(seconds=30), gateway_ip='192.168.1.1', gateway_rtt_ms=600),
+            WanCheck(timestamp=now - timedelta(seconds=1)),
+        ])
+        db_session.add_all(WanCheck(timestamp=bucket + timedelta(seconds=i), gateway_ip='192.168.1.1',
+                                   gateway_up=True, gateway_rtt_ms=i if i < 20 else 200) for i in range(1, 21))
+        db_session.commit()
+
+        response = client.get('/api/analytics/wan-latency')
+        assert response.status_code == 200
+        data = response.get_json()
+        assert (data['hours'], data['bucket_minutes']) == (24, 15)
+        assert data['since'] == '2026-11-29T12:07:00Z' and data['through'] == '2026-11-30T12:07:00Z'
+        for key, target in [('gateway', '192.168.1.1'), ('external', '1.1.1.1')]:
+            lane = data[key]
+            assert lane['target'] == target and lane['excluded_samples'] == 1
+            assert len(lane['buckets']) == 97
+            assert lane['buckets'][0] == {
+                'at': '2026-11-29T12:00:00Z', 'samples': 0, 'misses': 0,
+                'median_ms': None, 'p95_ms': None, 'peak_ms': None,
+            }
+        gateway_buckets = {sample['at']: sample for sample in data['gateway']['buckets']}
+        external_buckets = {sample['at']: sample for sample in data['external']['buckets']}
+        at = '2026-11-30T11:30:00Z'
+        assert gateway_buckets[at] == {
+            'at': at, 'samples': 21, 'misses': 1, 'median_ms': 10.5, 'p95_ms': 19, 'peak_ms': 200,
+        }
+        assert external_buckets[at] == {
+            'at': at, 'samples': 3, 'misses': 1, 'median_ms': 14, 'p95_ms': 17, 'peak_ms': 17,
+        }
+        assert external_buckets['2026-11-30T11:15:00Z'] == {
+            'at': '2026-11-30T11:15:00Z', 'samples': 1, 'misses': 1,
+            'median_ms': None, 'p95_ms': None, 'peak_ms': None,
+        }
+
+        week = client.get('/api/analytics/wan-latency?hours=168').get_json()
+        assert (week['hours'], week['bucket_minutes']) == (168, 60)
+        assert len(week['gateway']['buckets']) == 169
+        assert week['gateway']['excluded_samples'] == 2
+        assert next(row for row in week['external']['buckets'] if row['at'] == '2026-11-30T11:00:00Z')['misses'] == 2
+
+    def test_wan_latency_without_observations(self, client, db_session):
+        data = client.get('/api/analytics/wan-latency').get_json()
+        for lane in (data['gateway'], data['external']):
+            assert lane['target'] is None and lane['excluded_samples'] == 0
+            assert lane['buckets'] and all(row['samples'] == row['misses'] == 0 for row in lane['buckets'])
+            assert all(row['median_ms'] is None for row in lane['buckets'])
+
+    @pytest.mark.parametrize('hours', ['bad', '1', '720'])
+    def test_wan_latency_rejects_unsupported_window(self, client, hours):
+        response = client.get(f'/api/analytics/wan-latency?hours={hours}')
+        assert response.status_code == 400
+        assert response.get_json()['details']['field'] == 'hours'
 
     def test_performance_routes(self, client, device):
         assert 'window' in client.get(f'/api/performance/device/{device.id}').get_json()

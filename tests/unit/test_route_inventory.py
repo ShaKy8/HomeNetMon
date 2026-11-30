@@ -14,6 +14,7 @@ ALLOWED = {
     '/api/analytics/network-trends',
     '/api/analytics/topology/visualization',
     '/api/analytics/usage-patterns',
+    '/api/analytics/wan-latency',
     '/api/config',
     '/api/config-management/history',
     '/api/config-management/rollback',
